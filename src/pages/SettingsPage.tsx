@@ -38,19 +38,19 @@ export function SettingsPage() {
 
   const handleSaveSettings = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!settings) {
-      toast.error('Business settings row not initialized. Run 003_seed_data.sql in Supabase.');
+    if (!businessName.trim()) {
+      toast.error('Business name is required.');
       return;
     }
     setSaving(true);
     try {
-      await updateBusinessSettings(settings.id, {
-        business_name: businessName,
-        tagline,
+      await updateBusinessSettings(settings?.id, {
+        business_name: businessName.trim(),
+        tagline: tagline.trim() || 'Nutritious Veg Meals for Our Elders',
         phone: phone || null,
         email: email || null,
         address: address || null,
-        high_quantity_warning_threshold: Number(threshold),
+        high_quantity_warning_threshold: Number(threshold) || 10,
       });
       await refreshSettings();
       toast.success('Business settings updated.');
@@ -62,7 +62,6 @@ export function SettingsPage() {
   };
 
   const handleLogoUpload = async (file: File) => {
-    if (!settings) return;
     try {
       const sb = requireSupabase();
       const ext = file.name.split('.').pop() || 'png';
@@ -70,7 +69,7 @@ export function SettingsPage() {
       const { error } = await sb.storage.from('branding').upload(path, file);
       if (error) throw error;
       const { data } = sb.storage.from('branding').getPublicUrl(path);
-      await updateBusinessSettings(settings.id, { logo_url: data.publicUrl });
+      await updateBusinessSettings(settings?.id, { logo_url: data.publicUrl });
       await refreshSettings();
       toast.success('Company logo updated.');
     } catch (err) {

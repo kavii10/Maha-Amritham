@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { format, startOfMonth, endOfMonth, startOfYear, endOfYear } from 'date-fns';
+import { toast } from 'sonner';
 import { Info, TrendingUp, Wallet } from 'lucide-react';
 import {
   ResponsiveContainer,
@@ -47,11 +48,15 @@ export function ProfitLossPage() {
       fetchDailyEntriesRange(startDate, endDate),
       fetchExpenses(),
       fetchPayments(),
-    ]).then(([e, ex, p]) => {
-      setEntries(e);
-      setExpenses(ex);
-      setPayments(p);
-    });
+    ])
+      .then(([e, ex, p]) => {
+        setEntries(e);
+        setExpenses(ex);
+        setPayments(p);
+      })
+      .catch((err) => {
+        toast.error(err instanceof Error ? err.message : 'Failed to load P&L data');
+      });
   }, [isConfigured, startDate, endDate]);
 
   const recognizedRevenue = useMemo(

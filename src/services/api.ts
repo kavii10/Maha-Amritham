@@ -28,18 +28,22 @@ export async function logAudit(params: {
   newData?: Record<string, unknown> | null;
   reason?: string;
 }) {
-  const sb = requireSupabase();
-  const { data: userData } = await sb.auth.getUser();
-  await sb.from('audit_logs').insert({
-    entity_type: params.entityType,
-    entity_id: params.entityId ?? null,
-    action: params.action,
-    actor_id: userData.user?.id ?? null,
-    actor_email: userData.user?.email ?? null,
-    old_data: params.oldData ?? null,
-    new_data: params.newData ?? null,
-    reason: params.reason ?? null,
-  });
+  try {
+    const sb = requireSupabase();
+    const { data: userData } = await sb.auth.getUser();
+    await sb.from('audit_logs').insert({
+      entity_type: params.entityType,
+      entity_id: params.entityId ?? null,
+      action: params.action,
+      actor_id: userData.user?.id ?? null,
+      actor_email: userData.user?.email ?? null,
+      old_data: params.oldData ?? null,
+      new_data: params.newData ?? null,
+      reason: params.reason ?? null,
+    });
+  } catch (err) {
+    console.warn('Audit log skipped:', err);
+  }
 }
 
 // ---------------- CUSTOMERS ----------------
@@ -69,11 +73,51 @@ export async function upsertCustomer(
     await logAudit({ entityType: 'customer', entityId: id, action: 'update', newData: payload as Record<string, unknown> });
     return data;
   } else {
-    const { data, error } = await sb.from('customers').insert(payload).select().single();
+    const { data: userData } = await sb.auth.getUser();
+    const { data, error } = await sb
+      .from('customers')
+      .insert({ ...payload, created_by: userData.user?.id ?? null })
+      .select()
+      .single();
     if (error) throw error;
     await logAudit({ entityType: 'customer', entityId: data.id, action: 'create', newData: payload as Record<string, unknown> });
     return data;
   }
+}
+
+export async function fetchCustomerHistory(customerId: string): Promise<{
+  entries: DailyEntry[];
+  invoices: MonthlyInvoice[];
+  payments: Payment[];
+}> {
+  const sb = requireSupabase();
+  const [entriesRes, invoicesRes, paymentsRes] = await Promise.all([
+    sb
+      .from('daily_entries')
+      .select('*, daily_entry_items(*)')
+      .eq('customer_id', customerId)
+      .neq('status', 'cancelled')
+      .order('entry_date', { ascending: false })
+      .limit(200),
+    sb
+      .from('monthly_invoices')
+      .select('*, invoice_items(*)')
+      .eq('customer_id', customerId)
+      .order('generated_at', { ascending: false }),
+    sb
+      .from('payments')
+      .select('*')
+      .eq('customer_id', customerId)
+      .order('payment_date', { ascending: false }),
+  ]);
+  if (entriesRes.error) throw entriesRes.error;
+  if (invoicesRes.error) throw invoicesRes.error;
+  if (paymentsRes.error) throw paymentsRes.error;
+  return {
+    entries: entriesRes.data ?? [],
+    invoices: invoicesRes.data ?? [],
+    payments: paymentsRes.data ?? [],
+  };
 }
 
 export async function toggleCustomerStatus(customer: Customer): Promise<Customer> {
@@ -102,9 +146,41 @@ export async function fetchFoodCategories(): Promise<FoodCategory[]> {
   const { data, error } = await sb
     .from('food_categories')
     .select('*')
+    .eq('is_active', true)
     .order('sort_order', { ascending: true });
   if (error) throw error;
   return data ?? [];
+}
+
+export async function createFoodCategory(name: string): Promise<FoodCategory> {
+  const sb = requireSupabase();
+  const cleanName = name.trim();
+  if (!cleanName) throw new Error('Category name is required.');
+  const slug = cleanName.toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_|_$/g, '');
+  const { data, error } = await sb
+    .from('food_categories')
+    .insert({ name: cleanName, slug: slug || `cat_${Date.now()}`, sort_order: 50, is_active: true })
+    .select()
+    .single();
+  if (error) throw error;
+  return data;
+}
+
+export async function seedDefaultFoodCategories(): Promise<FoodCategory[]> {
+  const sb = requireSupabase();
+  const defaults = [
+    { name: 'Breakfast', slug: 'breakfast', sort_order: 1 },
+    { name: 'Lunch', slug: 'lunch', sort_order: 2 },
+    { name: 'Dinner', slug: 'dinner', sort_order: 3 },
+    { name: 'Snacks', slug: 'snacks', sort_order: 4 },
+    { name: 'Special meals', slug: 'special_meals', sort_order: 5 },
+    { name: 'Other', slug: 'other', sort_order: 6 },
+  ];
+  const { error } = await sb
+    .from('food_categories')
+    .upsert(defaults, { onConflict: 'slug', ignoreDuplicates: true });
+  if (error) throw error;
+  return fetchFoodCategories();
 }
 
 export async function fetchFoodItems(): Promise<FoodItem[]> {
@@ -265,9 +341,14 @@ export async function updateMealSessionStatus(
   }
   const { data, error } = await sb
     .from('meal_sessions')
-    .update(updatePayload)
-    .eq('entry_date', entryDate)
-    .eq('meal_timing', mealTiming)
+    .upsert(
+      {
+        entry_date: entryDate,
+        meal_timing: mealTiming,
+        ...updatePayload,
+      },
+      { onConflict: 'entry_date,meal_timing' }
+    )
     .select()
     .single();
   if (error) throw error;
@@ -472,18 +553,19 @@ export async function generateMonthlyInvoiceForCustomer(params: {
 
   if (entriesErr) throw entriesErr;
 
-  // Previous outstanding balance from prior unpaid invoices
-  const { data: priorInvoices } = await sb
+  // Previous outstanding balance from the most recent prior active invoice
+  // (avoids double-counting balances already carried forward across multiple prior months)
+  const { data: latestPriorInvoice } = await sb
     .from('monthly_invoices')
     .select('remaining_balance')
     .eq('customer_id', params.customerId)
     .neq('status', 'revised')
-    .lt('period_end', periodStart);
+    .lt('period_end', periodStart)
+    .order('period_end', { ascending: false })
+    .limit(1)
+    .maybeSingle();
 
-  const previousBalance = (priorInvoices ?? []).reduce(
-    (sum, inv) => sum + Number(inv.remaining_balance || 0),
-    0
-  );
+  const previousBalance = Number(latestPriorInvoice?.remaining_balance || 0);
 
   const summary = calculateMonthlyInvoiceSummary({
     entries: entries ?? [],
@@ -645,6 +727,38 @@ export async function recordCustomerPayment(params: {
 
 export async function reversePayment(payment: Payment, reason: string): Promise<void> {
   const sb = requireSupabase();
+
+  // Roll back invoice allocations linked to this payment
+  const { data: allocations } = await sb
+    .from('payment_allocations')
+    .select('*')
+    .eq('payment_id', payment.id);
+
+  for (const alloc of allocations ?? []) {
+    const { data: inv } = await sb
+      .from('monthly_invoices')
+      .select('id, payments_allocated, remaining_balance')
+      .eq('id', alloc.invoice_id)
+      .maybeSingle();
+    if (inv) {
+      const allocAmt = Number(alloc.allocated_amount || 0);
+      const newPaid = Math.max(0, roundMoney(Number(inv.payments_allocated) - allocAmt));
+      const newRemaining = roundMoney(Number(inv.remaining_balance) + allocAmt);
+      await sb
+        .from('monthly_invoices')
+        .update({
+          payments_allocated: newPaid,
+          remaining_balance: newRemaining,
+          status: newRemaining <= 0 ? 'paid' : newPaid > 0 ? 'partially_paid' : 'finalized',
+        })
+        .eq('id', inv.id);
+    }
+  }
+
+  if ((allocations ?? []).length > 0) {
+    await sb.from('payment_allocations').delete().eq('payment_id', payment.id);
+  }
+
   const { error } = await sb
     .from('payments')
     .update({ status: 'reversed', notes: `${payment.notes || ''} [Reversed: ${reason}]`.trim() })
@@ -755,19 +869,30 @@ export async function fetchBusinessSettings(): Promise<BusinessSettings | null> 
 }
 
 export async function updateBusinessSettings(
-  id: string,
+  id: string | undefined,
   payload: Partial<BusinessSettings>
 ): Promise<BusinessSettings> {
   const sb = requireSupabase();
-  const { data, error } = await sb
-    .from('business_settings')
-    .update(payload)
-    .eq('id', id)
-    .select()
-    .single();
-  if (error) throw error;
-  await logAudit({ entityType: 'business_settings', entityId: id, action: 'update', newData: payload as Record<string, unknown> });
-  return data;
+  if (id) {
+    const { data, error } = await sb
+      .from('business_settings')
+      .update(payload)
+      .eq('id', id)
+      .select()
+      .single();
+    if (error) throw error;
+    await logAudit({ entityType: 'business_settings', entityId: id, action: 'update', newData: payload as Record<string, unknown> });
+    return data;
+  } else {
+    const { data, error } = await sb
+      .from('business_settings')
+      .insert(payload)
+      .select()
+      .single();
+    if (error) throw error;
+    await logAudit({ entityType: 'business_settings', entityId: data.id, action: 'create', newData: payload as Record<string, unknown> });
+    return data;
+  }
 }
 
 export async function fetchAuditLogs(limit = 50): Promise<AuditLog[]> {
