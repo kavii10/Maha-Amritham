@@ -63,12 +63,16 @@ export function ExpensesPage() {
       setNewCategoryName('');
       toast.success(`Category "${created.name}" created.`);
     } catch (err) {
-      toast.error('Failed to create category');
+      toast.error(err instanceof Error ? err.message : 'Failed to create category');
     }
   };
 
   const handleSaveExpense = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (!categoryId) {
+      toast.error('Please select or add an expense category.');
+      return;
+    }
     setSaving(true);
     try {
       let receiptUrl: string | null = null;
@@ -142,6 +146,10 @@ export function ExpensesPage() {
   }, [activeExpenses]);
 
   const handleExport = () => {
+    if (activeExpenses.length === 0) {
+      toast.info('No active expenses to export.');
+      return;
+    }
     exportToExcel(
       `maha-amritham-expenses-${format(new Date(), 'yyyy-MM-dd')}`,
       'Expenses',
@@ -324,8 +332,8 @@ export function ExpensesPage() {
 
       {/* Add Expense Modal */}
       {modalOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4 backdrop-blur-sm">
-          <div className="max-h-[90vh] w-full max-w-lg overflow-y-auto rounded-2xl bg-white p-6 shadow-elevated">
+        <div className="fixed inset-0 z-50 flex items-center justify-center overflow-y-auto bg-black/50 p-4 backdrop-blur-sm">
+          <div className="my-auto max-h-[90dvh] w-full max-w-lg overflow-y-auto rounded-2xl bg-white p-6 shadow-elevated">
             <div className="flex items-center justify-between border-b border-ivory-200 pb-3">
               <h2 className="font-serif text-xl font-bold text-forest">Add Business Expense</h2>
               <button onClick={() => setModalOpen(false)} className="rounded-lg p-1 hover:bg-ivory">
@@ -352,7 +360,7 @@ export function ExpensesPage() {
                   <select
                     value={categoryId}
                     onChange={(e) => setCategoryId(e.target.value)}
-                    className="w-full rounded-xl border border-ivory-200 px-3 py-2 text-sm"
+                    className="w-full rounded-xl border border-ivory-200 bg-white px-3 py-2 text-sm"
                   >
                     {categories.map((c) => (
                       <option key={c.id} value={c.id}>
@@ -408,7 +416,7 @@ export function ExpensesPage() {
                   <select
                     value={method}
                     onChange={(e) => setMethod(e.target.value as PaymentMethod)}
-                    className="w-full rounded-xl border border-ivory-200 px-3 py-2 text-sm"
+                    className="w-full rounded-xl border border-ivory-200 bg-white px-3 py-2 text-sm"
                   >
                     <option value="cash">Cash</option>
                     <option value="upi">UPI</option>

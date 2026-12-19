@@ -116,7 +116,14 @@ export function HolidaysPage() {
 
   const handleAddCustomerHoliday = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!indCustomerId) return;
+    if (!indCustomerId) {
+      toast.error('Please select a customer.');
+      return;
+    }
+    if (indEnd < indStart) {
+      toast.error('End date must be on or after the start date.');
+      return;
+    }
     try {
       await createCustomerHoliday({
         customer_id: indCustomerId,
@@ -377,7 +384,7 @@ export function HolidaysPage() {
               <select
                 value={indCustomerId}
                 onChange={(e) => setIndCustomerId(e.target.value)}
-                className="w-full rounded-xl border border-ivory-200 px-3 py-2 text-xs"
+                className="w-full rounded-xl border border-ivory-200 bg-white px-3 py-2 text-xs"
               >
                 {customers.map((c) => (
                   <option key={c.id} value={c.id}>
@@ -411,7 +418,7 @@ export function HolidaysPage() {
               <select
                 value={indTiming}
                 onChange={(e) => setIndTiming(e.target.value as 'all' | MealTiming)}
-                className="w-full rounded-xl border border-ivory-200 px-3 py-2 text-xs"
+                className="w-full rounded-xl border border-ivory-200 bg-white px-3 py-2 text-xs"
               >
                 <option value="all">All Meals (Full Day)</option>
                 <option value="breakfast">Breakfast Only</option>
@@ -442,8 +449,8 @@ export function HolidaysPage() {
 
       {/* Confirmation Dialog for Business Holiday */}
       {pendingBusinessHoliday && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4 backdrop-blur-sm">
-          <div className="w-full max-w-md rounded-2xl bg-white p-6 shadow-elevated">
+        <div className="fixed inset-0 z-50 flex items-center justify-center overflow-y-auto bg-black/50 p-4 backdrop-blur-sm">
+          <div className="my-auto max-h-[90dvh] w-full max-w-md overflow-y-auto rounded-2xl bg-white p-6 shadow-elevated">
             <h3 className="font-serif text-lg font-bold text-forest">
               Confirm {pendingBusinessHoliday.type === 'full_day' ? 'Entire Day' : pendingBusinessHoliday.type.toUpperCase()} Holiday
             </h3>

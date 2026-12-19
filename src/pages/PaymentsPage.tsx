@@ -70,6 +70,10 @@ export function PaymentsPage() {
 
   const handleRecordPayment = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (!customerId) {
+      toast.error('Please select a customer first.');
+      return;
+    }
     const numericAmount = Number(amount);
     const check = validatePaymentAmount(numericAmount, customerOutstanding, isAdvance);
     if (!check.valid) {
@@ -282,8 +286,8 @@ export function PaymentsPage() {
 
       {/* Record Payment Modal */}
       {modalOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4 backdrop-blur-sm">
-          <div className="w-full max-w-md rounded-2xl bg-white p-6 shadow-elevated">
+        <div className="fixed inset-0 z-50 flex items-center justify-center overflow-y-auto bg-black/50 p-4 backdrop-blur-sm">
+          <div className="my-auto max-h-[90dvh] w-full max-w-md overflow-y-auto rounded-2xl bg-white p-6 shadow-elevated">
             <div className="flex items-center justify-between border-b border-ivory-200 pb-3">
               <h2 className="flex items-center gap-2 font-serif text-xl font-bold text-forest">
                 <CreditCard className="h-5 w-5" /> Record Payment
@@ -298,8 +302,11 @@ export function PaymentsPage() {
                 <label className="mb-1 block text-xs font-medium">Customer *</label>
                 <select
                   value={customerId}
-                  onChange={(e) => setCustomerId(e.target.value)}
-                  className="w-full rounded-xl border border-ivory-200 px-3 py-2 text-sm"
+                  onChange={(e) => {
+                    setCustomerId(e.target.value);
+                    setInvoiceId('');
+                  }}
+                  className="w-full rounded-xl border border-ivory-200 bg-white px-3 py-2 text-sm"
                 >
                   {customers.map((c) => (
                     <option key={c.id} value={c.id}>
@@ -316,9 +323,9 @@ export function PaymentsPage() {
                 <div>
                   <label className="mb-1 block text-xs font-medium">Allocate to Invoice</label>
                   <select
-                    value={invoiceId}
+                    value={invoiceId || customerOpenInvoices[0]?.id || ''}
                     onChange={(e) => setInvoiceId(e.target.value)}
-                    className="w-full rounded-xl border border-ivory-200 px-3 py-2 text-sm"
+                    className="w-full rounded-xl border border-ivory-200 bg-white px-3 py-2 text-sm"
                   >
                     {customerOpenInvoices.map((inv) => (
                       <option key={inv.id} value={inv.id}>
@@ -360,7 +367,7 @@ export function PaymentsPage() {
                   <select
                     value={method}
                     onChange={(e) => setMethod(e.target.value as PaymentMethod)}
-                    className="w-full rounded-xl border border-ivory-200 px-3 py-2 text-sm"
+                    className="w-full rounded-xl border border-ivory-200 bg-white px-3 py-2 text-sm"
                   >
                     <option value="cash">Cash</option>
                     <option value="upi">UPI</option>

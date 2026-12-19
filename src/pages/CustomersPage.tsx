@@ -7,10 +7,8 @@ import { Plus, Search, UserX, UserCheck, Eye, Edit2, X, Phone, MapPin } from 'lu
 import { format } from 'date-fns';
 import { useAuth } from '@/contexts/AuthContext';
 import {
+  fetchCustomerHistory,
   fetchCustomers,
-  fetchDailyEntriesRange,
-  fetchMonthlyInvoices,
-  fetchPayments,
   toggleCustomerStatus,
   upsertCustomer,
 } from '@/services/api';
@@ -19,13 +17,13 @@ import type { Customer, DailyEntry, MealTiming, MonthlyInvoice, Payment } from '
 import { ConfirmDialog } from '@/components/ui/ConfirmDialog';
 
 const customerSchema = z.object({
-  full_name: z.string().min(2, 'Full name is required'),
-  phone: z.string().min(8, 'Valid phone number is required'),
-  alternate_phone: z.string().optional().nullable(),
-  address: z.string().min(4, 'Address is required'),
+  full_name: z.string().trim().min(2, 'Full name is required'),
+  phone: z.string().trim().min(8, 'Valid phone number is required'),
+  alternate_phone: z.string().trim().optional().nullable(),
+  address: z.string().trim().min(2, 'Address is required'),
   joining_date: z.string().min(1, 'Joining date is required'),
   status: z.enum(['active', 'inactive']),
-  notes: z.string().optional().nullable(),
+  notes: z.string().trim().optional().nullable(),
 });
 
 type CustomerFormValues = z.infer<typeof customerSchema>;
@@ -40,9 +38,11 @@ export function CustomersPage() {
   const [modalOpen, setModalOpen] = useState(false);
   const [editingCustomer, setEditingCustomer] = useState<Customer | null>(null);
   const [confirmTarget, setConfirmTarget] = useState<Customer | null>(null);
+  const [submitError, setSubmitError] = useState<string | null>(null);
 
   // Profile Drawer State
   const [profileCustomer, setProfileCustomer] = useState<Customer | null>(null);
+  const [profileLoading, setProfileLoading] = useState(false);
   const [profileTab, setProfileTab] = useState<'overview' | 'breakfast' | 'lunch' | 'dinner' | 'invoices' | 'payments'>('overview');
   const [profileEntries, setProfileEntries] = useState<DailyEntry[]>([]);
   const [profileInvoices, setProfileInvoices] = useState<MonthlyInvoice[]>([]);
@@ -80,6 +80,7 @@ export function CustomersPage() {
 
   const openAddModal = () => {
     setEditingCustomer(null);
+    setSubmitError(null);
     reset({
       full_name: '',
       phone: '',
@@ -94,6 +95,7 @@ export function CustomersPage() {
 
   const openEditModal = (c: Customer) => {
     setEditingCustomer(c);
+    setSubmitError(null);
     reset({
       full_name: c.full_name,
       phone: c.phone,
@@ -107,11 +109,16 @@ export function CustomersPage() {
   };
 
   const onSubmit = async (values: CustomerFormValues) => {
+    setSubmitError(null);
     try {
       await upsertCustomer(
         {
-          ...values,
+          full_name: values.full_name,
+          phone: values.phone,
           alternate_phone: values.alternate_phone || null,
+          address: values.address,
+          joining_date: values.joining_date,
+          status: values.status,
           notes: values.notes || null,
         },
         editingCustomer?.id
@@ -120,7 +127,9 @@ export function CustomersPage() {
       setModalOpen(false);
       await loadCustomers();
     } catch (err) {
-      toast.error(err instanceof Error ? err.message : 'Failed to save customer');
+      const msg = err instanceof Error ? err.message : 'Failed to save customer';
+      setSubmitError(msg);
+      toast.error(msg);
     }
   };
 
@@ -141,18 +150,20 @@ export function CustomersPage() {
   const openProfile = async (c: Customer) => {
     setProfileCustomer(c);
     setProfileTab('overview');
+    setProfileEntries([]);
+    setProfileInvoices([]);
+    setProfilePayments([]);
     if (!isConfigured) return;
+    setProfileLoading(true);
     try {
-      const [allEntries, allInvoices, allPayments] = await Promise.all([
-        fetchDailyEntriesRange('2020-01-01', format(new Date(), 'yyyy-MM-dd')),
-        fetchMonthlyInvoices(),
-        fetchPayments(),
-      ]);
-      setProfileEntries(allEntries.filter((e) => e.customer_id === c.id));
-      setProfileInvoices(allInvoices.filter((i) => i.customer_id === c.id));
-      setProfilePayments(allPayments.filter((p) => p.customer_id === c.id));
-    } catch (err) {
+      const hist = await fetchCustomerHistory(c.id);
+      setProfileEntries(hist.entries);
+      setProfileInvoices(hist.invoices);
+      setProfilePayments(hist.payments);
+    } catch {
       toast.error('Failed to load customer history');
+    } finally {
+      setProfileLoading(false);
     }
   };
 
@@ -192,7 +203,7 @@ export function CustomersPage() {
         <button
           onClick={openAddModal}
           disabled={!isConfigured}
-          className="inline-flex items-center gap-2 rounded-xl bg-forest px-4 py-2.5 text-sm font-semibold text-white shadow-sm hover:bg-forest-700 disabled:opacity-50"
+          className="inline-flex items-center justify-center gap-2 rounded-xl bg-forest px-4 py-2.5 text-sm font-semibold text-white shadow-sm hover:bg-forest-700 disabled:opacity-50"
         >
           <Plus className="h-4 w-4" /> Add Customer
         </button>
@@ -385,8 +396,8 @@ export function CustomersPage() {
 
       {/* Add/Edit Modal */}
       {modalOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4 backdrop-blur-sm">
-          <div className="w-full max-w-lg rounded-2xl bg-white p-6 shadow-elevated">
+        <div className="fixed inset-0 z-50 flex items-center justify-center overflow-y-auto bg-black/50 p-4 backdrop-blur-sm">
+          <div className="my-auto max-h-[90dvh] w-full max-w-lg overflow-y-auto rounded-2xl bg-white p-6 shadow-elevated">
             <div className="flex items-center justify-between border-b border-ivory-200 pb-3">
               <h2 className="font-serif text-xl font-bold text-forest">
                 {editingCustomer ? `Edit ${editingCustomer.customer_code}` : 'Add New Customer'}
@@ -397,28 +408,38 @@ export function CustomersPage() {
             </div>
 
             <form onSubmit={handleSubmit(onSubmit)} className="mt-4 space-y-4">
+              {submitError && (
+                <div className="rounded-xl border border-status-error/30 bg-terracotta-50 px-3 py-2 text-xs text-status-error">
+                  {submitError}
+                </div>
+              )}
+
               <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
                 <div>
                   <label className="mb-1 block text-xs font-medium text-ink">Full Name *</label>
                   <input
                     {...register('full_name')}
-                    className="w-full rounded-xl border border-ivory-200 px-3 py-2 text-sm focus:border-forest focus:outline-none"
+                    placeholder="e.g., Lakshmi Narayanan"
+                    className="w-full rounded-xl border border-ivory-200 bg-white px-3 py-2 text-sm focus:border-forest focus:outline-none"
                   />
                   {errors.full_name && <p className="mt-1 text-xs text-status-error">{errors.full_name.message}</p>}
                 </div>
                 <div>
                   <label className="mb-1 block text-xs font-medium text-ink">Phone Number *</label>
                   <input
+                    type="tel"
                     {...register('phone')}
-                    className="w-full rounded-xl border border-ivory-200 px-3 py-2 text-sm focus:border-forest focus:outline-none"
+                    placeholder="e.g., 9876543210"
+                    className="w-full rounded-xl border border-ivory-200 bg-white px-3 py-2 text-sm focus:border-forest focus:outline-none"
                   />
                   {errors.phone && <p className="mt-1 text-xs text-status-error">{errors.phone.message}</p>}
                 </div>
                 <div>
                   <label className="mb-1 block text-xs font-medium text-ink">Alternate Phone</label>
                   <input
+                    type="tel"
                     {...register('alternate_phone')}
-                    className="w-full rounded-xl border border-ivory-200 px-3 py-2 text-sm focus:border-forest focus:outline-none"
+                    className="w-full rounded-xl border border-ivory-200 bg-white px-3 py-2 text-sm focus:border-forest focus:outline-none"
                   />
                 </div>
                 <div>
@@ -426,8 +447,11 @@ export function CustomersPage() {
                   <input
                     type="date"
                     {...register('joining_date')}
-                    className="w-full rounded-xl border border-ivory-200 px-3 py-2 text-sm focus:border-forest focus:outline-none"
+                    className="w-full rounded-xl border border-ivory-200 bg-white px-3 py-2 text-sm focus:border-forest focus:outline-none"
                   />
+                  {errors.joining_date && (
+                    <p className="mt-1 text-xs text-status-error">{errors.joining_date.message}</p>
+                  )}
                 </div>
               </div>
 
@@ -436,7 +460,8 @@ export function CustomersPage() {
                 <textarea
                   rows={2}
                   {...register('address')}
-                  className="w-full rounded-xl border border-ivory-200 px-3 py-2 text-sm focus:border-forest focus:outline-none"
+                  placeholder="Door no, street, area"
+                  className="w-full rounded-xl border border-ivory-200 bg-white px-3 py-2 text-sm focus:border-forest focus:outline-none"
                 />
                 {errors.address && <p className="mt-1 text-xs text-status-error">{errors.address.message}</p>}
               </div>
@@ -446,18 +471,19 @@ export function CustomersPage() {
                   <label className="mb-1 block text-xs font-medium text-ink">Status</label>
                   <select
                     {...register('status')}
-                    className="w-full rounded-xl border border-ivory-200 px-3 py-2 text-sm focus:border-forest focus:outline-none"
+                    className="w-full rounded-xl border border-ivory-200 bg-white px-3 py-2 text-sm focus:border-forest focus:outline-none"
                   >
                     <option value="active">Active</option>
                     <option value="inactive">Inactive</option>
                   </select>
+                  {errors.status && <p className="mt-1 text-xs text-status-error">{errors.status.message}</p>}
                 </div>
                 <div>
                   <label className="mb-1 block text-xs font-medium text-ink">Notes (Dietary / Medical)</label>
                   <input
                     {...register('notes')}
                     placeholder="e.g., Low salt, diabetic-friendly"
-                    className="w-full rounded-xl border border-ivory-200 px-3 py-2 text-sm focus:border-forest focus:outline-none"
+                    className="w-full rounded-xl border border-ivory-200 bg-white px-3 py-2 text-sm focus:border-forest focus:outline-none"
                   />
                 </div>
               </div>
@@ -486,8 +512,8 @@ export function CustomersPage() {
       {/* Profile Drawer */}
       {profileCustomer && (
         <div className="fixed inset-0 z-50 flex justify-end bg-black/50 backdrop-blur-sm">
-          <div className="flex h-full w-full max-w-2xl flex-col bg-white shadow-elevated">
-            <div className="flex items-center justify-between border-b border-ivory-200 bg-forest px-6 py-4 text-white">
+          <div className="safe-bottom flex h-full w-full max-w-2xl flex-col bg-white shadow-elevated">
+            <div className="safe-top flex items-center justify-between border-b border-ivory-200 bg-forest px-6 py-4 text-white">
               <div>
                 <div className="font-mono text-xs text-gold">{profileCustomer.customer_code}</div>
                 <h2 className="font-serif text-xl font-bold">{profileCustomer.full_name}</h2>
@@ -512,96 +538,102 @@ export function CustomersPage() {
             </div>
 
             <div className="flex-1 overflow-y-auto p-6">
-              {profileTab === 'overview' && (
-                <div className="space-y-4">
-                  <div className="rounded-2xl border border-gold/40 bg-gold-50 p-4">
-                    <div className="text-xs font-medium text-ink-muted">Outstanding Balance</div>
-                    <div className="mt-1 text-2xl font-bold text-terracotta">
-                      {formatCurrency(profileBalance)}
+              {profileLoading ? (
+                <p className="text-sm text-ink-muted">Loading customer history...</p>
+              ) : (
+                <>
+                  {profileTab === 'overview' && (
+                    <div className="space-y-4">
+                      <div className="rounded-2xl border border-gold/40 bg-gold-50 p-4">
+                        <div className="text-xs font-medium text-ink-muted">Outstanding Balance</div>
+                        <div className="mt-1 text-2xl font-bold text-terracotta">
+                          {formatCurrency(profileBalance)}
+                        </div>
+                      </div>
+                      <div className="space-y-2 rounded-2xl border border-ivory-200 p-4 text-sm">
+                        <div className="flex items-center gap-2">
+                          <Phone className="h-4 w-4 text-forest" />
+                          <span>{profileCustomer.phone}</span>
+                          {profileCustomer.alternate_phone && (
+                            <span className="text-ink-muted">/ {profileCustomer.alternate_phone}</span>
+                          )}
+                        </div>
+                        <div className="flex items-start gap-2">
+                          <MapPin className="mt-0.5 h-4 w-4 shrink-0 text-forest" />
+                          <span>{profileCustomer.address}</span>
+                        </div>
+                        <div className="text-xs text-ink-muted">
+                          Joined: {profileCustomer.joining_date} • Notes: {profileCustomer.notes || 'None'}
+                        </div>
+                      </div>
                     </div>
-                  </div>
-                  <div className="space-y-2 rounded-2xl border border-ivory-200 p-4 text-sm">
-                    <div className="flex items-center gap-2">
-                      <Phone className="h-4 w-4 text-forest" />
-                      <span>{profileCustomer.phone}</span>
-                      {profileCustomer.alternate_phone && (
-                        <span className="text-ink-muted">/ {profileCustomer.alternate_phone}</span>
+                  )}
+
+                  {(profileTab === 'breakfast' || profileTab === 'lunch' || profileTab === 'dinner') && (
+                    <div className="space-y-2">
+                      {filterMealEntries(profileTab).length === 0 ? (
+                        <p className="text-sm text-ink-muted">No {profileTab} history recorded.</p>
+                      ) : (
+                        filterMealEntries(profileTab).map((e) => (
+                          <div key={e.id} className="rounded-xl border border-ivory-200 p-3 text-xs">
+                            <div className="flex justify-between font-semibold">
+                              <span>{e.entry_date}</span>
+                              <span className="text-forest">{formatCurrency(e.total_amount)}</span>
+                            </div>
+                            <div className="mt-1 text-ink-muted">
+                              {(e.daily_entry_items || [])
+                                .map((i) => `${i.food_name_snapshot} × ${i.quantity}`)
+                                .join(', ')}
+                            </div>
+                          </div>
+                        ))
                       )}
                     </div>
-                    <div className="flex items-start gap-2">
-                      <MapPin className="mt-0.5 h-4 w-4 shrink-0 text-forest" />
-                      <span>{profileCustomer.address}</span>
-                    </div>
-                    <div className="text-xs text-ink-muted">
-                      Joined: {profileCustomer.joining_date} • Notes: {profileCustomer.notes || 'None'}
-                    </div>
-                  </div>
-                </div>
-              )}
-
-              {(profileTab === 'breakfast' || profileTab === 'lunch' || profileTab === 'dinner') && (
-                <div className="space-y-2">
-                  {filterMealEntries(profileTab).length === 0 ? (
-                    <p className="text-sm text-ink-muted">No {profileTab} history recorded.</p>
-                  ) : (
-                    filterMealEntries(profileTab).map((e) => (
-                      <div key={e.id} className="rounded-xl border border-ivory-200 p-3 text-xs">
-                        <div className="flex justify-between font-semibold">
-                          <span>{e.entry_date}</span>
-                          <span className="text-forest">{formatCurrency(e.total_amount)}</span>
-                        </div>
-                        <div className="mt-1 text-ink-muted">
-                          {(e.daily_entry_items || [])
-                            .map((i) => `${i.food_name_snapshot} × ${i.quantity}`)
-                            .join(', ')}
-                        </div>
-                      </div>
-                    ))
                   )}
-                </div>
-              )}
 
-              {profileTab === 'invoices' && (
-                <div className="space-y-2">
-                  {profileInvoices.length === 0 ? (
-                    <p className="text-sm text-ink-muted">No monthly invoices generated yet.</p>
-                  ) : (
-                    profileInvoices.map((inv) => (
-                      <div key={inv.id} className="flex items-center justify-between rounded-xl border border-ivory-200 p-3 text-xs">
-                        <div>
-                          <div className="font-semibold text-forest">{inv.invoice_number}</div>
-                          <div className="text-ink-muted">
-                            {inv.period_start} to {inv.period_end}
+                  {profileTab === 'invoices' && (
+                    <div className="space-y-2">
+                      {profileInvoices.length === 0 ? (
+                        <p className="text-sm text-ink-muted">No monthly invoices generated yet.</p>
+                      ) : (
+                        profileInvoices.map((inv) => (
+                          <div key={inv.id} className="flex items-center justify-between rounded-xl border border-ivory-200 p-3 text-xs">
+                            <div>
+                              <div className="font-semibold text-forest">{inv.invoice_number}</div>
+                              <div className="text-ink-muted">
+                                {inv.period_start} to {inv.period_end}
+                              </div>
+                            </div>
+                            <div className="text-right">
+                              <div className="font-semibold">{formatCurrency(inv.current_charges)}</div>
+                              <div className="text-terracotta">Due: {formatCurrency(inv.remaining_balance)}</div>
+                            </div>
                           </div>
-                        </div>
-                        <div className="text-right">
-                          <div className="font-semibold">{formatCurrency(inv.current_charges)}</div>
-                          <div className="text-terracotta">Due: {formatCurrency(inv.remaining_balance)}</div>
-                        </div>
-                      </div>
-                    ))
+                        ))
+                      )}
+                    </div>
                   )}
-                </div>
-              )}
 
-              {profileTab === 'payments' && (
-                <div className="space-y-2">
-                  {profilePayments.length === 0 ? (
-                    <p className="text-sm text-ink-muted">No payments recorded yet.</p>
-                  ) : (
-                    profilePayments.map((p) => (
-                      <div key={p.id} className="flex items-center justify-between rounded-xl border border-ivory-200 p-3 text-xs">
-                        <div>
-                          <div className="font-semibold">{p.receipt_number}</div>
-                          <div className="text-ink-muted">
-                            {p.payment_date} • {p.payment_method.toUpperCase()}
+                  {profileTab === 'payments' && (
+                    <div className="space-y-2">
+                      {profilePayments.length === 0 ? (
+                        <p className="text-sm text-ink-muted">No payments recorded yet.</p>
+                      ) : (
+                        profilePayments.map((p) => (
+                          <div key={p.id} className="flex items-center justify-between rounded-xl border border-ivory-200 p-3 text-xs">
+                            <div>
+                              <div className="font-semibold">{p.receipt_number}</div>
+                              <div className="text-ink-muted">
+                                {p.payment_date} • {p.payment_method.toUpperCase()}
+                              </div>
+                            </div>
+                            <div className="font-bold text-status-success">{formatCurrency(p.amount)}</div>
                           </div>
-                        </div>
-                        <div className="font-bold text-status-success">{formatCurrency(p.amount)}</div>
-                      </div>
-                    ))
+                        ))
+                      )}
+                    </div>
                   )}
-                </div>
+                </>
               )}
             </div>
           </div>

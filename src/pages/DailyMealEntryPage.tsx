@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
-import { addDays, format, subDays } from 'date-fns';
+import { addDays, format, parseISO, subDays } from 'date-fns';
 import { toast } from 'sonner';
 import {
   ChevronLeft,
@@ -253,7 +253,7 @@ export function DailyMealEntryPage() {
 
   const copyFromPreviousDay = async () => {
     if (!isConfigured || isClosed || isBusinessHoliday) return;
-    const prevDate = format(subDays(new Date(selectedDate), 1), 'yyyy-MM-dd');
+    const prevDate = format(subDays(parseISO(selectedDate), 1), 'yyyy-MM-dd');
     try {
       const prevEntries = await fetchDailyEntriesForDate(prevDate, mealTiming);
       const validPrev = prevEntries.filter((e) => e.status !== 'cancelled');
@@ -433,7 +433,7 @@ export function DailyMealEntryPage() {
 
         <div className="flex flex-wrap items-center gap-2">
           <button
-            onClick={() => setSelectedDate(format(subDays(new Date(selectedDate), 1), 'yyyy-MM-dd'))}
+            onClick={() => setSelectedDate(format(subDays(parseISO(selectedDate), 1), 'yyyy-MM-dd'))}
             className="rounded-xl border border-ivory-200 p-2 hover:bg-ivory"
             title="Previous Day"
           >
@@ -449,7 +449,7 @@ export function DailyMealEntryPage() {
             />
           </div>
           <button
-            onClick={() => setSelectedDate(format(addDays(new Date(selectedDate), 1), 'yyyy-MM-dd'))}
+            onClick={() => setSelectedDate(format(addDays(parseISO(selectedDate), 1), 'yyyy-MM-dd'))}
             className="rounded-xl border border-ivory-200 p-2 hover:bg-ivory"
             title="Next Day"
           >
@@ -655,7 +655,7 @@ export function DailyMealEntryPage() {
                     onHoliday
                       ? 'border-purple-200 bg-purple-50/60'
                       : rowTotal === 0
-                      ? 'border-gold/50 bg-gold-50/20 bg-white'
+                      ? 'border-gold/50 bg-gold-50/20'
                       : 'border-ivory-200 bg-white'
                   }`}
                 >
@@ -924,8 +924,8 @@ export function DailyMealEntryPage() {
 
       {/* Daily Summary & Closing Modal */}
       {summaryModalOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4 backdrop-blur-sm">
-          <div className="w-full max-w-lg rounded-2xl bg-white p-6 shadow-elevated">
+        <div className="fixed inset-0 z-50 flex items-center justify-center overflow-y-auto bg-black/50 p-4 backdrop-blur-sm">
+          <div className="my-auto max-h-[90dvh] w-full max-w-lg overflow-y-auto rounded-2xl bg-white p-6 shadow-elevated">
             <div className="flex items-center justify-between border-b border-ivory-200 pb-3">
               <h3 className="font-serif text-xl font-bold text-forest">
                 Daily Summary & Closing ({selectedDate})

@@ -29,8 +29,9 @@ import {
   Tooltip,
   Legend,
 } from 'recharts';
-import { format, startOfMonth, endOfMonth, startOfWeek, endOfWeek, subDays } from 'date-fns';
+import { format, parseISO, startOfMonth, endOfMonth, startOfWeek, endOfWeek, subDays } from 'date-fns';
 import { Link } from 'react-router-dom';
+import { toast } from 'sonner';
 import { useAuth } from '@/contexts/AuthContext';
 import {
   fetchCustomers,
@@ -111,6 +112,11 @@ export function DashboardPage() {
         setPayments(pay);
         setInvoices(inv);
         setHolidays(hol.filter((h) => h.status === 'active'));
+      })
+      .catch((err) => {
+        if (active) {
+          toast.error(err instanceof Error ? err.message : 'Failed to load dashboard data');
+        }
       })
       .finally(() => active && setLoading(false));
 
@@ -208,7 +214,7 @@ export function DashboardPage() {
       }
     }
     return Array.from(map.entries()).map(([date, revenue]) => ({
-      date: format(new Date(date), 'dd MMM'),
+      date: format(parseISO(date), 'dd MMM'),
       revenue,
     }));
   }, [entries]);
@@ -220,7 +226,7 @@ export function DashboardPage() {
       const key = dateStr.slice(0, 7);
       if (!map.has(key)) {
         map.set(key, {
-          month: format(new Date(`${key}-01`), 'MMM yyyy'),
+          month: format(parseISO(`${key}-01`), 'MMM yyyy'),
           income: 0,
           expenses: 0,
           profit: 0,

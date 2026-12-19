@@ -1,7 +1,7 @@
 import jsPDF from 'jspdf';
 import autoTable from 'jspdf-autotable';
 import * as XLSX from 'xlsx';
-import { format } from 'date-fns';
+import { format, parseISO } from 'date-fns';
 import { Capacitor } from '@capacitor/core';
 import { Directory, Filesystem } from '@capacitor/filesystem';
 import { Share } from '@capacitor/share';
@@ -164,7 +164,7 @@ export async function generateInvoicePDF(invoice: MonthlyInvoice, settings?: Bus
 
   doc.setTextColor(41, 45, 41);
   doc.text(
-    `Billing Period: ${format(new Date(invoice.period_start), 'dd MMM yyyy')} - ${format(new Date(invoice.period_end), 'dd MMM yyyy')}`,
+    `Billing Period: ${format(parseISO(invoice.period_start), 'dd MMM yyyy')} - ${format(parseISO(invoice.period_end), 'dd MMM yyyy')}`,
     196,
     44,
     { align: 'right' }
@@ -236,7 +236,7 @@ export async function generatePaymentReceiptPDF(payment: Payment, settings?: Bus
     body: [
       ['Receipt Number', payment.receipt_number],
       ['Customer', `${payment.customers?.full_name || '-'} (${payment.customers?.customer_code || '-'})`],
-      ['Payment Date', format(new Date(payment.payment_date), 'dd MMM yyyy')],
+      ['Payment Date', format(parseISO(payment.payment_date), 'dd MMM yyyy')],
       ['Amount Paid', pdfCurrency(payment.amount)],
       ['Payment Method', payment.payment_method.replace('_', ' ').toUpperCase()],
       ['Transaction Reference', payment.transaction_ref || '-'],

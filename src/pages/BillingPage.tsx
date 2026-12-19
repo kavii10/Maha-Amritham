@@ -47,7 +47,10 @@ export function BillingPage() {
   }, [isConfigured, year, month]);
 
   const handleGenerateOne = async () => {
-    if (!selectedCustomerId) return;
+    if (!selectedCustomerId) {
+      toast.error('Please select a customer first.');
+      return;
+    }
     setGenerating(true);
     try {
       await generateMonthlyInvoiceForCustomer({
@@ -386,8 +389,8 @@ export function BillingPage() {
 
       {/* Invoice Preview Modal */}
       {previewInvoice && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4 backdrop-blur-sm">
-          <div className="max-h-[90vh] w-full max-w-2xl overflow-y-auto rounded-2xl bg-white p-6 shadow-elevated">
+        <div className="fixed inset-0 z-50 flex items-center justify-center overflow-y-auto bg-black/50 p-4 backdrop-blur-sm">
+          <div className="my-auto max-h-[90dvh] w-full max-w-2xl overflow-y-auto rounded-2xl bg-white p-6 shadow-elevated">
             <div className="no-print flex items-center justify-between border-b border-ivory-200 pb-3">
               <h3 className="font-serif text-xl font-bold text-forest">
                 Invoice Preview: {previewInvoice.invoice_number}

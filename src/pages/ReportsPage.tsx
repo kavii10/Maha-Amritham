@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { format, startOfMonth, endOfMonth } from 'date-fns';
+import { toast } from 'sonner';
 import { Download, FileSpreadsheet, FileText } from 'lucide-react';
 import { useAuth } from '@/contexts/AuthContext';
 import {
@@ -71,21 +72,27 @@ export function ReportsPage() {
       fetchHolidays(startDate, endDate),
       fetchExpenses(),
       fetchPayments(),
-    ]).then(([c, e, inv, hol, exp, pay]) => {
-      setCustomers(c);
-      setEntries(e);
-      setInvoices(inv);
-      setHolidays(hol);
-      setExpenses(exp);
-      setPayments(pay);
-    });
+    ])
+      .then(([c, e, inv, hol, exp, pay]) => {
+        setCustomers(c);
+        setEntries(e);
+        setInvoices(inv);
+        setHolidays(hol);
+        setExpenses(exp);
+        setPayments(pay);
+      })
+      .catch((err) => {
+        toast.error(err instanceof Error ? err.message : 'Failed to load reports data');
+      });
   }, [isConfigured, startDate, endDate]);
 
   const reportData = useMemo((): { columns: string[]; rows: (string | number)[][] } => {
     const filterCust = (cid: string) => customerId === 'all' || cid === customerId;
 
     if (reportType === 'individual_bill' || reportType === 'all_billing') {
-      const filtered = invoices.filter((i) => filterCust(i.customer_id));
+      const filtered = invoices.filter(
+        (i) => filterCust(i.customer_id) && i.period_end >= startDate && i.period_start <= endDate
+      );
       return {
         columns: ['Invoice #', 'Customer', 'Period', 'Charges', 'Paid', 'Balance', 'Status'],
         rows: filtered.map((i) => [
@@ -285,27 +292,43 @@ export function ReportsPage() {
 
         <div className="flex flex-wrap items-end gap-2 md:col-span-2 md:justify-end">
           <button
-            onClick={() =>
+            onClick={() => {
+              if (reportData.rows.length === 0) {
+                toast.info('No records to export.');
+                return;
+              }
               void exportTableToPDF(
                 `maha-amritham-${reportType}`,
                 activeLabel,
                 `Period: ${startDate} to ${endDate}`,
                 reportData.columns,
                 reportData.rows
-              )
-            }
+              );
+            }}
             className="inline-flex flex-1 items-center justify-center gap-1.5 rounded-xl bg-forest px-3.5 py-2 text-xs font-semibold text-white hover:bg-forest-700 sm:flex-none"
           >
             <FileText className="h-4 w-4" /> PDF
           </button>
           <button
-            onClick={() => void exportToExcel(`maha-amritham-${reportType}`, reportType, toObjectRows())}
+            onClick={() => {
+              if (reportData.rows.length === 0) {
+                toast.info('No records to export.');
+                return;
+              }
+              void exportToExcel(`maha-amritham-${reportType}`, reportType, toObjectRows());
+            }}
             className="inline-flex flex-1 items-center justify-center gap-1.5 rounded-xl border border-forest bg-forest-50 px-3.5 py-2 text-xs font-semibold text-forest hover:bg-forest-100 sm:flex-none"
           >
             <FileSpreadsheet className="h-4 w-4" /> Excel
           </button>
           <button
-            onClick={() => void exportToCSV(`maha-amritham-${reportType}`, toObjectRows())}
+            onClick={() => {
+              if (reportData.rows.length === 0) {
+                toast.info('No records to export.');
+                return;
+              }
+              void exportToCSV(`maha-amritham-${reportType}`, toObjectRows());
+            }}
             className="inline-flex flex-1 items-center justify-center gap-1.5 rounded-xl border border-ivory-200 bg-white px-3.5 py-2 text-xs font-semibold text-ink hover:bg-ivory sm:flex-none"
           >
             <Download className="h-4 w-4" /> CSV

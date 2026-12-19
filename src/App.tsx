@@ -44,7 +44,7 @@ export function App() {
 
   return (
     <AuthProvider>
-      <Toaster position="top-center" richColors />
+      <Toaster position="top-center" richColors offset={16} />
       <BrowserRouter>
         <Routes>
           <Route path="/login" element={<LoginPage />} />

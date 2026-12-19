@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { Navigate, useNavigate } from 'react-router-dom';
 import { toast } from 'sonner';
 import { Lock, Mail, User, ArrowRight } from 'lucide-react';
 import { BrandLogo } from '@/components/BrandLogo';
@@ -7,13 +7,17 @@ import { useAuth } from '@/contexts/AuthContext';
 import { SupabaseSetupBanner } from '@/components/ui/SupabaseSetupBanner';
 
 export function LoginPage() {
-  const { signIn, signUpOwner, sendPasswordReset, isConfigured } = useAuth();
+  const { session, signIn, signUpOwner, sendPasswordReset, isConfigured } = useAuth();
   const navigate = useNavigate();
   const [mode, setMode] = useState<'login' | 'signup' | 'reset'>('login');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [fullName, setFullName] = useState('');
   const [submitting, setSubmitting] = useState(false);
+
+  if (isConfigured && session) {
+    return <Navigate to="/" replace />;
+  }
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -29,8 +33,8 @@ export function LoginPage() {
         navigate('/');
       } else if (mode === 'signup') {
         await signUpOwner(email, password, fullName);
-        toast.success('Account created. Check your email or sign in if confirmation is disabled.');
-        setMode('login');
+        toast.success('Owner account created. Welcome to Maha Amritham!');
+        navigate('/');
       } else {
         await sendPasswordReset(email);
         toast.success('Password reset instructions sent to your email.');

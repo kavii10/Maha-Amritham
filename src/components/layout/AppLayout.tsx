@@ -46,7 +46,7 @@ const MOBILE_BOTTOM_TABS = [
 ];
 
 export function AppLayout() {
-  const { profile, user, settings, isConfigured, signOut } = useAuth();
+  const { profile, profileMissing, user, settings, isConfigured, signOut } = useAuth();
   const navigate = useNavigate();
   const [mobileOpen, setMobileOpen] = useState(false);
   const [notifOpen, setNotifOpen] = useState(false);
@@ -60,9 +60,9 @@ export function AppLayout() {
   const todayShort = format(new Date(), 'dd MMM');
 
   return (
-    <div className="flex min-h-[100dvh] w-full overflow-x-hidden bg-ivory text-ink">
+    <div className="flex min-h-[100dvh] w-full overflow-x-clip bg-ivory text-ink">
       {/* Desktop Sidebar */}
-      <aside className="no-print hidden w-64 shrink-0 flex-col border-r border-forest-800/20 bg-forest text-white lg:flex">
+      <aside className="no-print hidden w-64 shrink-0 flex-col border-r border-forest-800/20 bg-forest text-white lg:sticky lg:top-0 lg:flex lg:h-screen">
         <div className="border-b border-white/10 px-5 py-5">
           <BrandLogo logoUrl={settings?.logo_url} darkBg />
         </div>
@@ -83,7 +83,7 @@ export function AppLayout() {
                   }`
                 }
               >
-                <Icon className="h-4.5 w-4.5 shrink-0" />
+                <Icon className="h-[18px] w-[18px] shrink-0" />
                 <span className="truncate">{item.label}</span>
               </NavLink>
             );
@@ -103,7 +103,7 @@ export function AppLayout() {
       {/* Mobile Drawer */}
       {mobileOpen && (
         <div className="fixed inset-0 z-50 flex lg:hidden">
-          <div className="fixed inset-0 bg-black/50 backdrop-blur-xs" onClick={() => setMobileOpen(false)} />
+          <div className="fixed inset-0 bg-black/50 backdrop-blur-sm" onClick={() => setMobileOpen(false)} />
           <aside className="safe-top safe-bottom relative z-10 flex w-72 max-w-[85vw] flex-col bg-forest text-white shadow-elevated">
             <div className="flex items-center justify-between border-b border-white/10 px-4 py-4">
               <BrandLogo logoUrl={settings?.logo_url} darkBg />
@@ -130,7 +130,7 @@ export function AppLayout() {
                       }`
                     }
                   >
-                    <Icon className="h-4.5 w-4.5 shrink-0" />
+                    <Icon className="h-[18px] w-[18px] shrink-0" />
                     <span>{item.label}</span>
                   </NavLink>
                 );
@@ -190,28 +190,35 @@ export function AppLayout() {
                 className="relative rounded-xl border border-ivory-200 bg-ivory-50 p-2 text-forest hover:bg-ivory"
                 aria-label="Notifications"
               >
-                <Bell className="h-4.5 w-4.5" />
-                {!isConfigured && (
+                <Bell className="h-[18px] w-[18px]" />
+                {(!isConfigured || profileMissing) && (
                   <span className="absolute right-1.5 top-1.5 h-2 w-2 rounded-full bg-status-error" />
                 )}
               </button>
               {notifOpen && (
-                <div className="absolute right-0 mt-2 w-72 max-w-[calc(100vw-2rem)] rounded-2xl border border-ivory-200 bg-white p-4 shadow-elevated">
-                  <div className="text-xs font-semibold uppercase tracking-wider text-ink-muted">
-                    System Notifications
+                <>
+                  <div className="fixed inset-0 z-40" onClick={() => setNotifOpen(false)} />
+                  <div className="absolute right-0 z-50 mt-2 w-72 max-w-[calc(100vw-2rem)] rounded-2xl border border-ivory-200 bg-white p-4 shadow-elevated">
+                    <div className="text-xs font-semibold uppercase tracking-wider text-ink-muted">
+                      System Notifications
+                    </div>
+                    <div className="mt-2 space-y-2 text-xs text-ink">
+                      {!isConfigured ? (
+                        <div className="rounded-xl bg-gold-50 p-2.5 text-terracotta">
+                          Supabase environment variables are not configured yet.
+                        </div>
+                      ) : profileMissing ? (
+                        <div className="rounded-xl bg-terracotta-50 p-2.5 text-status-error">
+                          User profile not found in database. Run migration 005_fix_rls_grants_and_bootstrap.sql in Supabase.
+                        </div>
+                      ) : (
+                        <div className="rounded-xl bg-ivory p-2.5">
+                          All daily meal sessions & holiday rules are active.
+                        </div>
+                      )}
+                    </div>
                   </div>
-                  <div className="mt-2 space-y-2 text-xs text-ink">
-                    {!isConfigured ? (
-                      <div className="rounded-xl bg-gold-50 p-2.5 text-terracotta">
-                        Supabase environment variables are not configured yet.
-                      </div>
-                    ) : (
-                      <div className="rounded-xl bg-ivory p-2.5">
-                        All daily meal sessions & holiday rules are active.
-                      </div>
-                    )}
-                  </div>
-                </div>
+                </>
               )}
             </div>
 
@@ -244,6 +251,13 @@ export function AppLayout() {
               <SupabaseSetupBanner />
             </div>
           )}
+          {isConfigured && profileMissing && (
+            <div className="mb-5 rounded-2xl border border-status-error/30 bg-terracotta-50 p-4 text-xs text-status-error">
+              <strong>Database Permission Setup Needed:</strong> Your signed-in account does not have a record in{' '}
+              <code className="rounded bg-white px-1 py-0.5 font-mono">public.profiles</code> yet, so database reads and saves are blocked by Row Level Security. Run{' '}
+              <code className="rounded bg-white px-1 py-0.5 font-mono">supabase/migrations/005_fix_rls_grants_and_bootstrap.sql</code> in your Supabase SQL Editor and reload the app.
+            </div>
+          )}
           <Outlet />
         </main>
 
@@ -273,7 +287,7 @@ export function AppLayout() {
                           isActive ? 'bg-forest-100 text-forest' : ''
                         }`}
                       >
-                        <Icon className="h-4.5 w-4.5" />
+                        <Icon className="h-[18px] w-[18px]" />
                       </span>
                       <span>{tab.label}</span>
                     </>
@@ -287,7 +301,7 @@ export function AppLayout() {
               className="flex flex-col items-center justify-center gap-0.5 py-2 text-[10px] font-semibold text-ink-muted hover:text-forest"
             >
               <span className="rounded-full px-3 py-1">
-                <MoreHorizontal className="h-4.5 w-4.5" />
+                <MoreHorizontal className="h-[18px] w-[18px]" />
               </span>
               <span>More</span>
             </button>
