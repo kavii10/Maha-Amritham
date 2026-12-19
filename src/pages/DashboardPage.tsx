@@ -355,21 +355,23 @@ export function DashboardPage() {
       </div>
 
       {/* 8 Summary Cards */}
-      <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
+      <div className="grid grid-cols-2 gap-3 sm:gap-4 xl:grid-cols-4">
         {summaryCards.map((card) => {
           const Icon = card.icon;
           return (
             <div
               key={card.label}
-              className="rounded-2xl border border-ivory-200 bg-white p-5 shadow-card transition-shadow hover:shadow-elevated"
+              className="min-w-0 rounded-2xl border border-ivory-200 bg-white p-3.5 shadow-card transition-shadow hover:shadow-elevated sm:p-5"
             >
-              <div className="flex items-center justify-between">
-                <span className="text-xs font-medium text-ink-muted">{card.label}</span>
-                <div className="rounded-xl bg-ivory p-2">
-                  <Icon className={`h-4 w-4 ${card.accent}`} />
+              <div className="flex items-start justify-between gap-2">
+                <span className="text-[11px] font-medium leading-snug text-ink-muted sm:text-xs">
+                  {card.label}
+                </span>
+                <div className="shrink-0 rounded-xl bg-ivory p-1.5 sm:p-2">
+                  <Icon className={`h-3.5 w-3.5 sm:h-4 sm:w-4 ${card.accent}`} />
                 </div>
               </div>
-              <div className={`mt-3 text-2xl font-bold ${card.accent}`}>
+              <div className={`mt-2 truncate text-lg font-bold sm:mt-3 sm:text-2xl ${card.accent}`}>
                 {loading ? '...' : card.value}
               </div>
             </div>
@@ -380,9 +382,9 @@ export function DashboardPage() {
       {/* Charts Grid */}
       <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
         {/* 1. Daily Revenue Chart */}
-        <div className="rounded-2xl border border-ivory-200 bg-white p-5 shadow-card">
+        <div className="min-w-0 rounded-2xl border border-ivory-200 bg-white p-4 shadow-card sm:p-5">
           <h3 className="mb-4 font-serif text-base font-semibold text-forest">Daily Revenue (Last 14 Days)</h3>
-          <div className="h-64">
+          <div className="h-56 sm:h-64">
             <ResponsiveContainer width="100%" height="100%">
               <AreaChart data={dailyRevenueData}>
                 <CartesianGrid strokeDasharray="3 3" stroke="#EFE6D5" />

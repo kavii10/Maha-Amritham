@@ -17,6 +17,8 @@ import {
   Minus,
   Plus,
   X,
+  LayoutGrid,
+  Table as TableIcon,
 } from 'lucide-react';
 import { useAuth } from '@/contexts/AuthContext';
 import {
@@ -69,6 +71,11 @@ export function DailyMealEntryPage() {
   const [selectedCustomers, setSelectedCustomers] = useState<Set<string>>(new Set());
   const [bulkFoodId, setBulkFoodId] = useState('');
   const [bulkQty, setBulkQty] = useState(1);
+
+  // View mode: default to mobile-friendly cards on narrow screens, matrix on tablets/desktops
+  const [viewMode, setViewMode] = useState<'cards' | 'matrix'>(() =>
+    typeof window !== 'undefined' && window.innerWidth < 768 ? 'cards' : 'matrix'
+  );
 
   // Modals
   const [saving, setSaving] = useState(false);
@@ -457,16 +464,16 @@ export function DailyMealEntryPage() {
         </div>
       </div>
 
-      {/* Meal Timing Tabs */}
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div className="flex rounded-2xl border border-ivory-200 bg-white p-1 shadow-card">
+      {/* Meal Timing Tabs & View Switcher */}
+      <div className="flex flex-col gap-3 sm:flex-row sm:flex-wrap sm:items-center sm:justify-between">
+        <div className="grid grid-cols-3 rounded-2xl border border-ivory-200 bg-white p-1 shadow-card sm:flex">
           {(['breakfast', 'lunch', 'dinner'] as MealTiming[]).map((t) => {
             const isHol = isMealHolidayForBusiness(holidays, selectedDate, t);
             return (
               <button
                 key={t}
                 onClick={() => setMealTiming(t)}
-                className={`flex items-center gap-2 rounded-xl px-5 py-2 text-sm font-semibold capitalize transition-colors ${
+                className={`flex items-center justify-center gap-1.5 rounded-xl px-2.5 py-2 text-xs font-semibold capitalize transition-colors sm:px-5 sm:text-sm ${
                   mealTiming === t
                     ? 'bg-forest text-white shadow-sm'
                     : 'text-ink-muted hover:text-forest'
@@ -474,7 +481,7 @@ export function DailyMealEntryPage() {
               >
                 <span>{t}</span>
                 {isHol && (
-                  <span className="rounded-full bg-gold px-2 py-0.5 text-[10px] font-bold text-forest-800">
+                  <span className="rounded-full bg-gold px-1.5 py-0.5 text-[9px] font-bold text-forest-800 sm:px-2 sm:text-[10px]">
                     HOLIDAY
                   </span>
                 )}
@@ -483,21 +490,41 @@ export function DailyMealEntryPage() {
           })}
         </div>
 
-        <div className="flex flex-wrap items-center gap-2">
-          <div className="rounded-xl bg-white px-4 py-2 text-sm shadow-card border border-ivory-200">
-            <span className="text-ink-muted">Meal Revenue: </span>
+        <div className="flex flex-wrap items-center justify-between gap-2 sm:justify-end">
+          <div className="rounded-xl border border-ivory-200 bg-white px-3 py-2 text-xs shadow-card sm:px-4 sm:text-sm">
+            <span className="text-ink-muted">Revenue: </span>
             <strong className="text-forest">{formatCurrency(matrixTotals.totalRevenue)}</strong>
+          </div>
+          <div className="inline-flex rounded-xl border border-ivory-200 bg-white p-0.5 shadow-card">
+            <button
+              type="button"
+              onClick={() => setViewMode('cards')}
+              className={`inline-flex items-center gap-1 rounded-lg px-2.5 py-1.5 text-xs font-semibold ${
+                viewMode === 'cards' ? 'bg-forest text-white' : 'text-ink-muted'
+              }`}
+            >
+              <LayoutGrid className="h-3.5 w-3.5" /> Cards
+            </button>
+            <button
+              type="button"
+              onClick={() => setViewMode('matrix')}
+              className={`inline-flex items-center gap-1 rounded-lg px-2.5 py-1.5 text-xs font-semibold ${
+                viewMode === 'matrix' ? 'bg-forest text-white' : 'text-ink-muted'
+              }`}
+            >
+              <TableIcon className="h-3.5 w-3.5" /> Table
+            </button>
           </div>
           <button
             onClick={() => setSummaryModalOpen(true)}
-            className="inline-flex items-center gap-1.5 rounded-xl border border-forest bg-white px-3.5 py-2 text-xs font-semibold text-forest hover:bg-forest-50"
+            className="inline-flex items-center gap-1.5 rounded-xl border border-forest bg-white px-3 py-2 text-xs font-semibold text-forest hover:bg-forest-50"
           >
-            <FileCheck2 className="h-4 w-4" /> Review Summary & Close
+            <FileCheck2 className="h-4 w-4" /> Summary & Close
           </button>
           {isClosed && (
             <button
               onClick={handleReopenSession}
-              className="inline-flex items-center gap-1.5 rounded-xl bg-terracotta px-3.5 py-2 text-xs font-semibold text-white hover:bg-terracotta-700"
+              className="inline-flex items-center gap-1.5 rounded-xl bg-terracotta px-3 py-2 text-xs font-semibold text-white hover:bg-terracotta-700"
             >
               <Unlock className="h-4 w-4" /> Reopen
             </button>
@@ -608,98 +635,85 @@ export function DailyMealEntryPage() {
         )}
       </div>
 
-      {/* Bulk Entry Matrix Table */}
-      <div className="overflow-hidden rounded-2xl border border-ivory-200 bg-white shadow-card">
-        <div className="max-h-[540px] overflow-auto">
-          <table className="w-full border-collapse text-left text-xs">
-            <thead className="sticky top-0 z-20 bg-forest text-white">
-              <tr>
-                <th className="sticky left-0 z-30 min-w-[210px] border-r border-white/15 bg-forest px-4 py-3 font-semibold">
-                  Customer ({filteredCustomers.length})
-                </th>
-                {activeFoods.map((food) => (
-                  <th key={food.id} className="min-w-[130px] border-r border-white/10 px-3 py-3 text-center">
-                    <div className="font-semibold">{food.name}</div>
-                    <div className="text-[10px] font-normal text-gold">
-                      {formatCurrency(food.price)} / {food.unit}
-                    </div>
-                  </th>
-                ))}
-                <th className="sticky right-0 z-30 min-w-[110px] bg-forest-800 px-4 py-3 text-right font-semibold">
-                  Total
-                </th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-ivory-100">
-              {filteredCustomers.length === 0 ? (
-                <tr>
-                  <td colSpan={activeFoods.length + 2} className="px-4 py-10 text-center text-ink-muted">
-                    No active customers match the current filter.
-                  </td>
-                </tr>
-              ) : (
-                filteredCustomers.map((c) => {
-                  const onHoliday = customerHolidayMap.has(c.id);
-                  const rowTotal = matrixTotals.customerTotals[c.id] || 0;
-                  const rowDisabled = isClosed || isBusinessHoliday || onHoliday;
+      {/* Mobile-Optimized Customer Card View OR Desktop Sticky Matrix */}
+      {viewMode === 'cards' ? (
+        <div className="space-y-3">
+          {filteredCustomers.length === 0 ? (
+            <div className="rounded-2xl border border-ivory-200 bg-white p-8 text-center text-sm text-ink-muted shadow-card">
+              No active customers match the current filter.
+            </div>
+          ) : (
+            filteredCustomers.map((c) => {
+              const onHoliday = customerHolidayMap.has(c.id);
+              const rowTotal = matrixTotals.customerTotals[c.id] || 0;
+              const rowDisabled = isClosed || isBusinessHoliday || onHoliday;
 
-                  return (
-                    <tr
-                      key={c.id}
-                      className={`${
-                        onHoliday
-                          ? 'bg-purple-50/60'
-                          : rowTotal === 0
-                          ? 'bg-gold-50/30'
-                          : 'bg-white hover:bg-ivory-50'
-                      }`}
-                    >
-                      <td className="sticky left-0 z-10 border-r border-ivory-200 bg-inherit px-4 py-2.5">
-                        <div className="flex items-center justify-between gap-2">
-                          <label className="flex items-center gap-2">
-                            <input
-                              type="checkbox"
-                              disabled={rowDisabled}
-                              checked={selectedCustomers.has(c.id)}
-                              onChange={() => toggleSelectCustomer(c.id)}
-                              className="h-3.5 w-3.5 accent-forest"
-                            />
-                            <div>
-                              <div className="font-semibold text-ink">{c.full_name}</div>
-                              <div className="text-[10px] text-ink-muted">
-                                {c.customer_code}
-                                {onHoliday && (
-                                  <span className="ml-1.5 rounded bg-purple-100 px-1.5 py-0.5 font-semibold text-purple-700">
-                                    INDIVIDUAL HOLIDAY
-                                  </span>
-                                )}
-                              </div>
-                            </div>
-                          </label>
-                          {!rowDisabled && rowTotal > 0 && selectedCustomers.size > 0 && (
-                            <button
-                              onClick={() => copyCustomerSelectionToSelected(c.id)}
-                              title="Copy this customer's row to selected customers"
-                              className="rounded p-1 text-forest hover:bg-forest-50"
-                            >
-                              <Copy className="h-3.5 w-3.5" />
-                            </button>
+              return (
+                <div
+                  key={c.id}
+                  className={`rounded-2xl border p-4 shadow-card ${
+                    onHoliday
+                      ? 'border-purple-200 bg-purple-50/60'
+                      : rowTotal === 0
+                      ? 'border-gold/50 bg-gold-50/20 bg-white'
+                      : 'border-ivory-200 bg-white'
+                  }`}
+                >
+                  <div className="flex items-start justify-between gap-2 border-b border-ivory-100 pb-3">
+                    <label className="flex min-w-0 items-start gap-2.5">
+                      <input
+                        type="checkbox"
+                        disabled={rowDisabled}
+                        checked={selectedCustomers.has(c.id)}
+                        onChange={() => toggleSelectCustomer(c.id)}
+                        className="mt-1 h-4 w-4 shrink-0 accent-forest"
+                      />
+                      <div className="min-w-0">
+                        <div className="truncate text-sm font-bold text-ink">{c.full_name}</div>
+                        <div className="mt-0.5 flex flex-wrap items-center gap-1.5 text-[11px] text-ink-muted">
+                          <span className="font-mono">{c.customer_code}</span>
+                          {onHoliday && (
+                            <span className="rounded bg-purple-100 px-1.5 py-0.5 text-[10px] font-semibold text-purple-700">
+                              INDIVIDUAL HOLIDAY
+                            </span>
                           )}
                         </div>
-                      </td>
+                      </div>
+                    </label>
+                    <div className="shrink-0 text-right">
+                      <div className="text-[10px] uppercase text-ink-muted">Total</div>
+                      <div className="text-base font-bold text-forest">{formatCurrency(rowTotal)}</div>
+                    </div>
+                  </div>
 
-                      {activeFoods.map((food) => {
+                  <div className="mt-3 space-y-2">
+                    {activeFoods.length === 0 ? (
+                      <p className="text-xs text-ink-muted">
+                        No food items configured for {mealTiming}.
+                      </p>
+                    ) : (
+                      activeFoods.map((food) => {
                         const qty = quantities[c.id]?.[food.id] ?? 0;
                         return (
-                          <td key={food.id} className="border-r border-ivory-100 px-2 py-2 text-center">
-                            <div className="inline-flex items-center gap-1">
+                          <div
+                            key={food.id}
+                            className="flex items-center justify-between gap-2 rounded-xl bg-ivory-50 px-3 py-2"
+                          >
+                            <div className="min-w-0">
+                              <div className="truncate text-xs font-semibold text-ink">{food.name}</div>
+                              <div className="text-[11px] text-ink-muted">
+                                {formatCurrency(food.price)} / {food.unit}
+                              </div>
+                            </div>
+                            <div className="flex shrink-0 items-center gap-1.5">
                               <button
                                 type="button"
                                 disabled={rowDisabled || qty <= 0}
                                 onClick={() => setCellQuantity(c.id, food.id, qty - 1)}
-                                className="rounded-lg border border-ivory-200 p-1 text-ink-muted hover:bg-ivory disabled:opacity-30"
+                                className="flex h-9 w-9 items-center justify-center rounded-xl border border-ivory-200 bg-white text-ink hover:bg-ivory disabled:opacity-30"
+                                aria-label={`Decrease ${food.name}`}
                               >
-                                <Minus className="h-3 w-3" />
+                                <Minus className="h-4 w-4" />
                               </button>
                               <input
                                 type="number"
@@ -708,51 +722,185 @@ export function DailyMealEntryPage() {
                                 disabled={rowDisabled}
                                 value={qty}
                                 onChange={(e) => setCellQuantity(c.id, food.id, Number(e.target.value))}
-                                className="w-12 rounded-lg border border-ivory-200 bg-white py-1 text-center font-semibold text-ink focus:border-forest focus:outline-none disabled:bg-ivory-100"
+                                className="h-9 w-12 rounded-xl border border-ivory-200 bg-white text-center text-sm font-bold text-ink focus:border-forest focus:outline-none disabled:bg-ivory-100"
                               />
                               <button
                                 type="button"
                                 disabled={rowDisabled}
                                 onClick={() => setCellQuantity(c.id, food.id, qty + 1)}
-                                className="rounded-lg border border-ivory-200 p-1 text-ink-muted hover:bg-ivory disabled:opacity-30"
+                                className="flex h-9 w-9 items-center justify-center rounded-xl border border-forest/30 bg-forest-50 text-forest hover:bg-forest-100 disabled:opacity-30"
+                                aria-label={`Increase ${food.name}`}
                               >
-                                <Plus className="h-3 w-3" />
+                                <Plus className="h-4 w-4" />
                               </button>
                             </div>
-                          </td>
+                          </div>
                         );
-                      })}
+                      })
+                    )}
+                  </div>
 
-                      <td className="sticky right-0 z-10 border-l border-ivory-200 bg-inherit px-4 py-2.5 text-right font-bold text-forest">
-                        {formatCurrency(rowTotal)}
-                      </td>
-                    </tr>
-                  );
-                })
-              )}
-            </tbody>
-            <tfoot className="sticky bottom-0 z-20 border-t-2 border-forest/20 bg-ivory font-semibold">
-              <tr>
-                <td className="sticky left-0 z-30 bg-ivory px-4 py-3 text-forest">
-                  Column Totals
-                </td>
-                {activeFoods.map((food) => {
-                  const ft = matrixTotals.foodTotals[food.id] || { quantity: 0, amount: 0 };
-                  return (
-                    <td key={food.id} className="px-3 py-3 text-center">
-                      <div className="text-ink">{ft.quantity} {food.unit}</div>
-                      <div className="text-[10px] text-forest">{formatCurrency(ft.amount)}</div>
-                    </td>
-                  );
-                })}
-                <td className="sticky right-0 z-30 bg-ivory-200 px-4 py-3 text-right text-sm font-bold text-forest">
-                  {formatCurrency(matrixTotals.totalRevenue)}
-                </td>
-              </tr>
-            </tfoot>
-          </table>
+                  {!rowDisabled && rowTotal > 0 && selectedCustomers.size > 0 && (
+                    <button
+                      type="button"
+                      onClick={() => copyCustomerSelectionToSelected(c.id)}
+                      className="mt-3 inline-flex w-full items-center justify-center gap-1.5 rounded-xl border border-forest/30 bg-forest-50 py-2 text-xs font-semibold text-forest"
+                    >
+                      <Copy className="h-3.5 w-3.5" /> Copy Selection to {selectedCustomers.size} Selected
+                    </button>
+                  )}
+                </div>
+              );
+            })
+          )}
         </div>
-      </div>
+      ) : (
+        /* Bulk Entry Matrix Table */
+        <div className="overflow-hidden rounded-2xl border border-ivory-200 bg-white shadow-card">
+          <div className="max-h-[540px] overflow-auto">
+            <table className="w-full border-collapse text-left text-xs">
+              <thead className="sticky top-0 z-20 bg-forest text-white">
+                <tr>
+                  <th className="sticky left-0 z-30 min-w-[210px] border-r border-white/15 bg-forest px-4 py-3 font-semibold">
+                    Customer ({filteredCustomers.length})
+                  </th>
+                  {activeFoods.map((food) => (
+                    <th key={food.id} className="min-w-[130px] border-r border-white/10 px-3 py-3 text-center">
+                      <div className="font-semibold">{food.name}</div>
+                      <div className="text-[10px] font-normal text-gold">
+                        {formatCurrency(food.price)} / {food.unit}
+                      </div>
+                    </th>
+                  ))}
+                  <th className="sticky right-0 z-30 min-w-[110px] bg-forest-800 px-4 py-3 text-right font-semibold">
+                    Total
+                  </th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-ivory-100">
+                {filteredCustomers.length === 0 ? (
+                  <tr>
+                    <td colSpan={activeFoods.length + 2} className="px-4 py-10 text-center text-ink-muted">
+                      No active customers match the current filter.
+                    </td>
+                  </tr>
+                ) : (
+                  filteredCustomers.map((c) => {
+                    const onHoliday = customerHolidayMap.has(c.id);
+                    const rowTotal = matrixTotals.customerTotals[c.id] || 0;
+                    const rowDisabled = isClosed || isBusinessHoliday || onHoliday;
+
+                    return (
+                      <tr
+                        key={c.id}
+                        className={`${
+                          onHoliday
+                            ? 'bg-purple-50/60'
+                            : rowTotal === 0
+                            ? 'bg-gold-50/30'
+                            : 'bg-white hover:bg-ivory-50'
+                        }`}
+                      >
+                        <td className="sticky left-0 z-10 border-r border-ivory-200 bg-inherit px-4 py-2.5">
+                          <div className="flex items-center justify-between gap-2">
+                            <label className="flex items-center gap-2">
+                              <input
+                                type="checkbox"
+                                disabled={rowDisabled}
+                                checked={selectedCustomers.has(c.id)}
+                                onChange={() => toggleSelectCustomer(c.id)}
+                                className="h-3.5 w-3.5 accent-forest"
+                              />
+                              <div>
+                                <div className="font-semibold text-ink">{c.full_name}</div>
+                                <div className="text-[10px] text-ink-muted">
+                                  {c.customer_code}
+                                  {onHoliday && (
+                                    <span className="ml-1.5 rounded bg-purple-100 px-1.5 py-0.5 font-semibold text-purple-700">
+                                      INDIVIDUAL HOLIDAY
+                                    </span>
+                                  )}
+                                </div>
+                              </div>
+                            </label>
+                            {!rowDisabled && rowTotal > 0 && selectedCustomers.size > 0 && (
+                              <button
+                                onClick={() => copyCustomerSelectionToSelected(c.id)}
+                                title="Copy this customer's row to selected customers"
+                                className="rounded p-1 text-forest hover:bg-forest-50"
+                              >
+                                <Copy className="h-3.5 w-3.5" />
+                              </button>
+                            )}
+                          </div>
+                        </td>
+
+                        {activeFoods.map((food) => {
+                          const qty = quantities[c.id]?.[food.id] ?? 0;
+                          return (
+                            <td key={food.id} className="border-r border-ivory-100 px-2 py-2 text-center">
+                              <div className="inline-flex items-center gap-1">
+                                <button
+                                  type="button"
+                                  disabled={rowDisabled || qty <= 0}
+                                  onClick={() => setCellQuantity(c.id, food.id, qty - 1)}
+                                  className="rounded-lg border border-ivory-200 p-1 text-ink-muted hover:bg-ivory disabled:opacity-30"
+                                >
+                                  <Minus className="h-3 w-3" />
+                                </button>
+                                <input
+                                  type="number"
+                                  min={0}
+                                  step="1"
+                                  disabled={rowDisabled}
+                                  value={qty}
+                                  onChange={(e) => setCellQuantity(c.id, food.id, Number(e.target.value))}
+                                  className="w-12 rounded-lg border border-ivory-200 bg-white py-1 text-center font-semibold text-ink focus:border-forest focus:outline-none disabled:bg-ivory-100"
+                                />
+                                <button
+                                  type="button"
+                                  disabled={rowDisabled}
+                                  onClick={() => setCellQuantity(c.id, food.id, qty + 1)}
+                                  className="rounded-lg border border-ivory-200 p-1 text-ink-muted hover:bg-ivory disabled:opacity-30"
+                                >
+                                  <Plus className="h-3 w-3" />
+                                </button>
+                              </div>
+                            </td>
+                          );
+                        })}
+
+                        <td className="sticky right-0 z-10 border-l border-ivory-200 bg-inherit px-4 py-2.5 text-right font-bold text-forest">
+                          {formatCurrency(rowTotal)}
+                        </td>
+                      </tr>
+                    );
+                  })
+                )}
+              </tbody>
+              <tfoot className="sticky bottom-0 z-20 border-t-2 border-forest/20 bg-ivory font-semibold">
+                <tr>
+                  <td className="sticky left-0 z-30 bg-ivory px-4 py-3 text-forest">
+                    Column Totals
+                  </td>
+                  {activeFoods.map((food) => {
+                    const ft = matrixTotals.foodTotals[food.id] || { quantity: 0, amount: 0 };
+                    return (
+                      <td key={food.id} className="px-3 py-3 text-center">
+                        <div className="text-ink">{ft.quantity} {food.unit}</div>
+                        <div className="text-[10px] text-forest">{formatCurrency(ft.amount)}</div>
+                      </td>
+                    );
+                  })}
+                  <td className="sticky right-0 z-30 bg-ivory-200 px-4 py-3 text-right text-sm font-bold text-forest">
+                    {formatCurrency(matrixTotals.totalRevenue)}
+                  </td>
+                </tr>
+              </tfoot>
+            </table>
+          </div>
+        </div>
+      )}
 
       {/* Save Action Bar */}
       {!isClosed && !isBusinessHoliday && (

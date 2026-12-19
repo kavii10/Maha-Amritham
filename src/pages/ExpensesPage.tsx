@@ -231,8 +231,49 @@ export function ExpensesPage() {
         </select>
       </div>
 
-      {/* Expenses Table */}
-      <div className="overflow-hidden rounded-2xl border border-ivory-200 bg-white shadow-card">
+      {/* Mobile Expense Cards */}
+      <div className="space-y-3 md:hidden">
+        {filtered.length === 0 ? (
+          <div className="rounded-2xl border border-ivory-200 bg-white p-6 text-center text-sm text-ink-muted">
+            No expenses recorded.
+          </div>
+        ) : (
+          filtered.map((ex) => (
+            <div
+              key={ex.id}
+              className={`rounded-2xl border border-ivory-200 bg-white p-4 shadow-card ${
+                ex.status === 'reversed' ? 'opacity-50' : ''
+              }`}
+            >
+              <div className="flex items-start justify-between gap-2">
+                <div className="min-w-0">
+                  <div className="truncate text-sm font-bold text-ink">{ex.title}</div>
+                  <div className="mt-0.5 text-xs text-ink-muted">
+                    {ex.expense_date} • {ex.expense_categories?.name}
+                  </div>
+                  {ex.vendor_name && (
+                    <div className="mt-0.5 text-xs text-ink-muted">Vendor: {ex.vendor_name}</div>
+                  )}
+                </div>
+                <div className="text-right">
+                  <div className="text-base font-bold text-terracotta">{formatCurrency(ex.amount)}</div>
+                  {ex.status === 'active' && (
+                    <button
+                      onClick={() => setReverseTarget(ex)}
+                      className="mt-1 inline-flex items-center gap-1 rounded-lg bg-terracotta-50 px-2 py-1 text-[11px] font-semibold text-status-error"
+                    >
+                      <Trash2 className="h-3 w-3" /> Reverse
+                    </button>
+                  )}
+                </div>
+              </div>
+            </div>
+          ))
+        )}
+      </div>
+
+      {/* Desktop Expenses Table */}
+      <div className="hidden overflow-hidden rounded-2xl border border-ivory-200 bg-white shadow-card md:block">
         <div className="overflow-x-auto">
           <table className="w-full text-left text-sm">
             <thead className="border-b border-ivory-200 bg-ivory-50 text-xs font-semibold uppercase text-ink-muted">

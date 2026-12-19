@@ -286,7 +286,7 @@ export function ReportsPage() {
         <div className="flex flex-wrap items-end gap-2 md:col-span-2 md:justify-end">
           <button
             onClick={() =>
-              exportTableToPDF(
+              void exportTableToPDF(
                 `maha-amritham-${reportType}`,
                 activeLabel,
                 `Period: ${startDate} to ${endDate}`,
@@ -294,27 +294,49 @@ export function ReportsPage() {
                 reportData.rows
               )
             }
-            className="inline-flex items-center gap-1.5 rounded-xl bg-forest px-3.5 py-2 text-xs font-semibold text-white hover:bg-forest-700"
+            className="inline-flex flex-1 items-center justify-center gap-1.5 rounded-xl bg-forest px-3.5 py-2 text-xs font-semibold text-white hover:bg-forest-700 sm:flex-none"
           >
             <FileText className="h-4 w-4" /> PDF
           </button>
           <button
-            onClick={() => exportToExcel(`maha-amritham-${reportType}`, reportType, toObjectRows())}
-            className="inline-flex items-center gap-1.5 rounded-xl border border-forest bg-forest-50 px-3.5 py-2 text-xs font-semibold text-forest hover:bg-forest-100"
+            onClick={() => void exportToExcel(`maha-amritham-${reportType}`, reportType, toObjectRows())}
+            className="inline-flex flex-1 items-center justify-center gap-1.5 rounded-xl border border-forest bg-forest-50 px-3.5 py-2 text-xs font-semibold text-forest hover:bg-forest-100 sm:flex-none"
           >
             <FileSpreadsheet className="h-4 w-4" /> Excel
           </button>
           <button
-            onClick={() => exportToCSV(`maha-amritham-${reportType}`, toObjectRows())}
-            className="inline-flex items-center gap-1.5 rounded-xl border border-ivory-200 bg-white px-3.5 py-2 text-xs font-semibold text-ink hover:bg-ivory"
+            onClick={() => void exportToCSV(`maha-amritham-${reportType}`, toObjectRows())}
+            className="inline-flex flex-1 items-center justify-center gap-1.5 rounded-xl border border-ivory-200 bg-white px-3.5 py-2 text-xs font-semibold text-ink hover:bg-ivory sm:flex-none"
           >
             <Download className="h-4 w-4" /> CSV
           </button>
         </div>
       </div>
 
-      {/* Report Preview Table */}
-      <div className="overflow-hidden rounded-2xl border border-ivory-200 bg-white shadow-card">
+      {/* Mobile Card Preview */}
+      <div className="space-y-3 md:hidden">
+        {reportData.rows.length === 0 ? (
+          <div className="rounded-2xl border border-ivory-200 bg-white p-6 text-center text-xs text-ink-muted">
+            No records found for this report filter.
+          </div>
+        ) : (
+          reportData.rows.map((row, idx) => (
+            <div key={idx} className="space-y-1.5 rounded-2xl border border-ivory-200 bg-white p-4 text-xs shadow-card">
+              {reportData.columns.map((col, cIdx) => (
+                <div key={col} className="flex items-start justify-between gap-3">
+                  <span className="font-medium text-ink-muted">{col}</span>
+                  <span className="text-right font-semibold text-ink">
+                    {typeof row[cIdx] === 'number' ? formatCurrency(row[cIdx] as number) : row[cIdx]}
+                  </span>
+                </div>
+              ))}
+            </div>
+          ))
+        )}
+      </div>
+
+      {/* Desktop Report Preview Table */}
+      <div className="hidden overflow-hidden rounded-2xl border border-ivory-200 bg-white shadow-card md:block">
         <div className="overflow-x-auto">
           <table className="w-full text-left text-xs">
             <thead className="border-b border-ivory-200 bg-ivory-50 font-semibold uppercase text-ink-muted">

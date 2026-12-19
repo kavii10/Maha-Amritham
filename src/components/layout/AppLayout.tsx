@@ -17,6 +17,7 @@ import {
   X,
   Bell,
   UserCheck,
+  MoreHorizontal,
 } from 'lucide-react';
 import { format } from 'date-fns';
 import { BrandLogo } from '@/components/BrandLogo';
@@ -37,6 +38,13 @@ const NAV_ITEMS = [
   { to: '/settings', label: 'Settings', icon: Settings },
 ];
 
+const MOBILE_BOTTOM_TABS = [
+  { to: '/', label: 'Home', icon: LayoutDashboard },
+  { to: '/daily-meals', label: 'Meals', icon: ClipboardList },
+  { to: '/customers', label: 'Customers', icon: Users },
+  { to: '/billing', label: 'Billing', icon: FileText },
+];
+
 export function AppLayout() {
   const { profile, user, settings, isConfigured, signOut } = useAuth();
   const navigate = useNavigate();
@@ -49,11 +57,12 @@ export function AppLayout() {
   };
 
   const todayFormatted = format(new Date(), 'EEEE, dd MMM yyyy');
+  const todayShort = format(new Date(), 'dd MMM');
 
   return (
-    <div className="flex min-h-screen bg-ivory text-ink">
+    <div className="flex min-h-[100dvh] w-full overflow-x-hidden bg-ivory text-ink">
       {/* Desktop Sidebar */}
-      <aside className="no-print hidden w-68 shrink-0 flex-col border-r border-forest-800/20 bg-forest text-white lg:flex lg:w-64">
+      <aside className="no-print hidden w-64 shrink-0 flex-col border-r border-forest-800/20 bg-forest text-white lg:flex">
         <div className="border-b border-white/10 px-5 py-5">
           <BrandLogo logoUrl={settings?.logo_url} darkBg />
         </div>
@@ -94,13 +103,14 @@ export function AppLayout() {
       {/* Mobile Drawer */}
       {mobileOpen && (
         <div className="fixed inset-0 z-50 flex lg:hidden">
-          <div className="fixed inset-0 bg-black/50" onClick={() => setMobileOpen(false)} />
-          <aside className="relative z-10 flex w-72 flex-col bg-forest text-white">
+          <div className="fixed inset-0 bg-black/50 backdrop-blur-xs" onClick={() => setMobileOpen(false)} />
+          <aside className="safe-top safe-bottom relative z-10 flex w-72 max-w-[85vw] flex-col bg-forest text-white shadow-elevated">
             <div className="flex items-center justify-between border-b border-white/10 px-4 py-4">
               <BrandLogo logoUrl={settings?.logo_url} darkBg />
               <button
                 onClick={() => setMobileOpen(false)}
-                className="rounded-lg p-1.5 text-ivory-100 hover:bg-white/10"
+                className="rounded-lg p-2 text-ivory-100 hover:bg-white/10"
+                aria-label="Close navigation"
               >
                 <X className="h-5 w-5" />
               </button>
@@ -115,17 +125,33 @@ export function AppLayout() {
                     end={item.to === '/'}
                     onClick={() => setMobileOpen(false)}
                     className={({ isActive }) =>
-                      `flex items-center gap-3 rounded-xl px-3.5 py-2.5 text-sm font-medium ${
+                      `flex items-center gap-3 rounded-xl px-3.5 py-3 text-sm font-medium ${
                         isActive ? 'bg-gold text-forest-800' : 'text-ivory-100/85 hover:bg-white/10'
                       }`
                     }
                   >
-                    <Icon className="h-4 w-4 shrink-0" />
+                    <Icon className="h-4.5 w-4.5 shrink-0" />
                     <span>{item.label}</span>
                   </NavLink>
                 );
               })}
             </nav>
+            <div className="border-t border-white/10 p-4">
+              <div className="flex items-center justify-between rounded-xl bg-forest-700/70 px-3 py-2.5 text-xs">
+                <div className="min-w-0">
+                  <div className="font-semibold text-gold">{(profile?.role || 'owner').toUpperCase()}</div>
+                  <div className="truncate text-ivory-200/80">
+                    {profile?.full_name || user?.email || 'Owner Account'}
+                  </div>
+                </div>
+                <button
+                  onClick={handleLogout}
+                  className="ml-2 rounded-lg bg-white/10 px-2.5 py-1.5 text-xs font-semibold text-white hover:bg-white/20"
+                >
+                  Logout
+                </button>
+              </div>
+            </div>
           </aside>
         </div>
       )}
@@ -133,8 +159,8 @@ export function AppLayout() {
       {/* Main Content */}
       <div className="flex min-w-0 flex-1 flex-col">
         {/* Top Header */}
-        <header className="no-print sticky top-0 z-30 flex items-center justify-between border-b border-ivory-200 bg-white/95 px-4 py-3 backdrop-blur-sm lg:px-8">
-          <div className="flex items-center gap-3">
+        <header className="no-print safe-top sticky top-0 z-30 flex items-center justify-between border-b border-ivory-200 bg-white/95 px-3 py-2.5 backdrop-blur-sm sm:px-4 lg:px-8 lg:py-3">
+          <div className="flex min-w-0 items-center gap-2.5">
             <button
               onClick={() => setMobileOpen(true)}
               className="rounded-xl border border-ivory-200 p-2 text-forest hover:bg-ivory lg:hidden"
@@ -142,16 +168,22 @@ export function AppLayout() {
             >
               <Menu className="h-5 w-5" />
             </button>
-            <div className="lg:hidden">
+            <div className="flex min-w-0 items-center gap-2 lg:hidden">
               <BrandLogo logoUrl={settings?.logo_url} compact />
+              <div className="min-w-0">
+                <div className="truncate font-serif text-sm font-bold leading-tight text-forest">
+                  Maha Amritham
+                </div>
+                <div className="text-[10px] font-medium text-ink-muted">{todayShort}</div>
+              </div>
             </div>
-            <div className="hidden sm:block">
+            <div className="hidden sm:block lg:block">
               <p className="text-xs font-medium uppercase tracking-wider text-ink-muted">Today</p>
               <p className="text-sm font-semibold text-forest">{todayFormatted}</p>
             </div>
           </div>
 
-          <div className="flex items-center gap-3">
+          <div className="flex shrink-0 items-center gap-2 sm:gap-3">
             <div className="relative">
               <button
                 onClick={() => setNotifOpen((prev) => !prev)}
@@ -164,7 +196,7 @@ export function AppLayout() {
                 )}
               </button>
               {notifOpen && (
-                <div className="absolute right-0 mt-2 w-72 rounded-2xl border border-ivory-200 bg-white p-4 shadow-elevated">
+                <div className="absolute right-0 mt-2 w-72 max-w-[calc(100vw-2rem)] rounded-2xl border border-ivory-200 bg-white p-4 shadow-elevated">
                   <div className="text-xs font-semibold uppercase tracking-wider text-ink-muted">
                     System Notifications
                   </div>
@@ -197,7 +229,8 @@ export function AppLayout() {
 
             <button
               onClick={handleLogout}
-              className="inline-flex items-center gap-1.5 rounded-xl border border-ivory-200 bg-white px-3 py-2 text-xs font-medium text-terracotta hover:bg-terracotta-50"
+              className="inline-flex items-center gap-1.5 rounded-xl border border-ivory-200 bg-white px-2.5 py-2 text-xs font-medium text-terracotta hover:bg-terracotta-50 sm:px-3"
+              aria-label="Logout"
             >
               <LogOut className="h-4 w-4" />
               <span className="hidden sm:inline">Logout</span>
@@ -205,14 +238,61 @@ export function AppLayout() {
           </div>
         </header>
 
-        <main className="flex-1 p-4 lg:p-8">
+        <main className="flex-1 px-3 py-4 pb-24 sm:px-4 lg:p-8 lg:pb-8">
           {!isConfigured && (
-            <div className="mb-6">
+            <div className="mb-5">
               <SupabaseSetupBanner />
             </div>
           )}
           <Outlet />
         </main>
+
+        {/* Native-Style Mobile Bottom Tab Bar */}
+        <nav
+          aria-label="Mobile quick navigation"
+          className="no-print safe-bottom fixed inset-x-0 bottom-0 z-40 border-t border-ivory-200 bg-white/95 backdrop-blur-md lg:hidden"
+        >
+          <div className="grid grid-cols-5">
+            {MOBILE_BOTTOM_TABS.map((tab) => {
+              const Icon = tab.icon;
+              return (
+                <NavLink
+                  key={tab.to}
+                  to={tab.to}
+                  end={tab.to === '/'}
+                  className={({ isActive }) =>
+                    `flex flex-col items-center justify-center gap-0.5 py-2 text-[10px] font-semibold transition-colors ${
+                      isActive ? 'text-forest' : 'text-ink-muted hover:text-forest'
+                    }`
+                  }
+                >
+                  {({ isActive }) => (
+                    <>
+                      <span
+                        className={`rounded-full px-3 py-1 transition-colors ${
+                          isActive ? 'bg-forest-100 text-forest' : ''
+                        }`}
+                      >
+                        <Icon className="h-4.5 w-4.5" />
+                      </span>
+                      <span>{tab.label}</span>
+                    </>
+                  )}
+                </NavLink>
+              );
+            })}
+            <button
+              type="button"
+              onClick={() => setMobileOpen(true)}
+              className="flex flex-col items-center justify-center gap-0.5 py-2 text-[10px] font-semibold text-ink-muted hover:text-forest"
+            >
+              <span className="rounded-full px-3 py-1">
+                <MoreHorizontal className="h-4.5 w-4.5" />
+              </span>
+              <span>More</span>
+            </button>
+          </div>
+        </nav>
       </div>
     </div>
   );

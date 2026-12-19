@@ -2,10 +2,41 @@ import jsPDF from 'jspdf';
 import autoTable from 'jspdf-autotable';
 import * as XLSX from 'xlsx';
 import { format } from 'date-fns';
+import { Capacitor } from '@capacitor/core';
+import { Directory, Filesystem } from '@capacitor/filesystem';
+import { Share } from '@capacitor/share';
 import type { MonthlyInvoice, Payment, BusinessSettings } from '@/types/database';
 import { formatCurrency } from './calculations';
 
-export function exportToCSV(filename: string, rows: Record<string, unknown>[]) {
+async function saveOrShareFileOnAndroid(
+  fileNameWithExt: string,
+  base64Data: string,
+  shareTitle: string
+) {
+  const result = await Filesystem.writeFile({
+    path: fileNameWithExt,
+    data: base64Data,
+    directory: Directory.Cache,
+  });
+
+  await Share.share({
+    title: shareTitle,
+    text: `${shareTitle} — Maha Amritham`,
+    url: result.uri,
+    dialogTitle: `Share or Save ${fileNameWithExt}`,
+  });
+}
+
+function utf8ToBase64(str: string): string {
+  const bytes = new TextEncoder().encode(str);
+  let binary = '';
+  for (let i = 0; i < bytes.length; i++) {
+    binary += String.fromCharCode(bytes[i]);
+  }
+  return btoa(binary);
+}
+
+export async function exportToCSV(filename: string, rows: Record<string, unknown>[]) {
   if (!rows.length) return;
   const headers = Object.keys(rows[0]);
   const csvLines = [
@@ -20,7 +51,14 @@ export function exportToCSV(filename: string, rows: Record<string, unknown>[]) {
         .join(',')
     ),
   ];
-  const blob = new Blob([csvLines.join('\n')], { type: 'text/csv;charset=utf-8;' });
+  const csvText = csvLines.join('\n');
+
+  if (Capacitor.isNativePlatform()) {
+    await saveOrShareFileOnAndroid(`${filename}.csv`, utf8ToBase64(csvText), filename);
+    return;
+  }
+
+  const blob = new Blob([csvText], { type: 'text/csv;charset=utf-8;' });
   const url = URL.createObjectURL(blob);
   const a = document.createElement('a');
   a.href = url;
@@ -29,7 +67,7 @@ export function exportToCSV(filename: string, rows: Record<string, unknown>[]) {
   URL.revokeObjectURL(url);
 }
 
-export function exportToExcel(
+export async function exportToExcel(
   filename: string,
   sheetName: string,
   rows: Record<string, unknown>[]
@@ -37,10 +75,27 @@ export function exportToExcel(
   const worksheet = XLSX.utils.json_to_sheet(rows);
   const workbook = XLSX.utils.book_new();
   XLSX.utils.book_append_sheet(workbook, worksheet, sheetName.slice(0, 31));
+
+  if (Capacitor.isNativePlatform()) {
+    const base64 = XLSX.write(workbook, { bookType: 'xlsx', type: 'base64' }) as string;
+    await saveOrShareFileOnAndroid(`${filename}.xlsx`, base64, sheetName);
+    return;
+  }
+
   XLSX.writeFile(workbook, `${filename}.xlsx`);
 }
 
-export function exportTableToPDF(
+async function finalizePDF(doc: jsPDF, filename: string, title: string) {
+  if (Capacitor.isNativePlatform()) {
+    const dataUri = doc.output('datauristring');
+    const base64 = dataUri.split(',')[1] || '';
+    await saveOrShareFileOnAndroid(`${filename}.pdf`, base64, title);
+    return;
+  }
+  doc.save(`${filename}.pdf`);
+}
+
+export async function exportTableToPDF(
   filename: string,
   title: string,
   subtitle: string,
@@ -72,10 +127,10 @@ export function exportTableToPDF(
     styles: { fontSize: 9, cellPadding: 3 },
   });
 
-  doc.save(`${filename}.pdf`);
+  await finalizePDF(doc, filename, title);
 }
 
-export function generateInvoicePDF(invoice: MonthlyInvoice, settings?: BusinessSettings | null) {
+export async function generateInvoicePDF(invoice: MonthlyInvoice, settings?: BusinessSettings | null) {
   const doc = new jsPDF();
   const brandName = settings?.business_name || 'Maha Amritham';
   const tagline = settings?.tagline || 'Nutritious Veg Meals for Our Elders';
@@ -157,10 +212,10 @@ export function generateInvoicePDF(invoice: MonthlyInvoice, settings?: BusinessS
   doc.setFontSize(8);
   doc.setTextColor(119, 119, 119);
   doc.text(`Thank you for trusting ${brandName} (${symbol}).`, 14, 285);
-  doc.save(`${invoice.invoice_number}.pdf`);
+  await finalizePDF(doc, invoice.invoice_number, `Invoice ${invoice.invoice_number}`);
 }
 
-export function generatePaymentReceiptPDF(payment: Payment, settings?: BusinessSettings | null) {
+export async function generatePaymentReceiptPDF(payment: Payment, settings?: BusinessSettings | null) {
   const doc = new jsPDF();
   const brandName = settings?.business_name || 'Maha Amritham';
   const pdfCurrency = (val: number) => formatCurrency(val, 'Rs. ');
@@ -193,5 +248,5 @@ export function generatePaymentReceiptPDF(payment: Payment, settings?: BusinessS
     styles: { fontSize: 10, cellPadding: 4 },
   });
 
-  doc.save(`${payment.receipt_number}.pdf`);
+  await finalizePDF(doc, payment.receipt_number, `Receipt ${payment.receipt_number}`);
 }

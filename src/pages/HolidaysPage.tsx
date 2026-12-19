@@ -174,35 +174,37 @@ export function HolidaysPage() {
             </div>
           </div>
 
-          <div className="flex flex-wrap items-center gap-2">
+          <div className="grid grid-cols-1 gap-2 sm:flex sm:flex-wrap sm:items-center">
             <button
               onClick={() => requestBusinessHoliday('full_day')}
               disabled={!isConfigured}
-              className="inline-flex items-center gap-2 rounded-xl bg-gold px-4 py-2.5 text-xs font-bold uppercase tracking-wide text-forest-800 shadow-sm hover:bg-gold-600 hover:text-white disabled:opacity-50"
+              className="inline-flex items-center justify-center gap-2 rounded-xl bg-gold px-4 py-2.5 text-xs font-bold uppercase tracking-wide text-forest-800 shadow-sm hover:bg-gold-600 hover:text-white disabled:opacity-50"
             >
               <CalendarOff className="h-4 w-4" /> Mark Entire Day as Holiday
             </button>
-            <button
-              onClick={() => requestBusinessHoliday('breakfast')}
-              disabled={!isConfigured}
-              className="rounded-xl border border-orange-200 bg-orange-50 px-3 py-2 text-xs font-semibold text-orange-800 hover:bg-orange-100"
-            >
-              Mark Breakfast Holiday
-            </button>
-            <button
-              onClick={() => requestBusinessHoliday('lunch')}
-              disabled={!isConfigured}
-              className="rounded-xl border border-green-200 bg-green-50 px-3 py-2 text-xs font-semibold text-green-800 hover:bg-green-100"
-            >
-              Mark Lunch Holiday
-            </button>
-            <button
-              onClick={() => requestBusinessHoliday('dinner')}
-              disabled={!isConfigured}
-              className="rounded-xl border border-blue-200 bg-blue-50 px-3 py-2 text-xs font-semibold text-blue-800 hover:bg-blue-100"
-            >
-              Mark Dinner Holiday
-            </button>
+            <div className="grid grid-cols-3 gap-2 sm:flex sm:gap-2">
+              <button
+                onClick={() => requestBusinessHoliday('breakfast')}
+                disabled={!isConfigured}
+                className="rounded-xl border border-orange-200 bg-orange-50 px-2 py-2 text-[11px] font-semibold text-orange-800 hover:bg-orange-100 sm:px-3 sm:text-xs"
+              >
+                Breakfast
+              </button>
+              <button
+                onClick={() => requestBusinessHoliday('lunch')}
+                disabled={!isConfigured}
+                className="rounded-xl border border-green-200 bg-green-50 px-2 py-2 text-[11px] font-semibold text-green-800 hover:bg-green-100 sm:px-3 sm:text-xs"
+              >
+                Lunch
+              </button>
+              <button
+                onClick={() => requestBusinessHoliday('dinner')}
+                disabled={!isConfigured}
+                className="rounded-xl border border-blue-200 bg-blue-50 px-2 py-2 text-[11px] font-semibold text-blue-800 hover:bg-blue-100 sm:px-3 sm:text-xs"
+              >
+                Dinner
+              </button>
+            </div>
           </div>
         </div>
       </div>
@@ -257,9 +259,9 @@ export function HolidaysPage() {
             ))}
           </div>
 
-          <div className="grid grid-cols-7 gap-1.5">
+          <div className="grid grid-cols-7 gap-1 sm:gap-1.5">
             {Array.from({ length: leadingEmptyDays }).map((_, i) => (
-              <div key={`empty-${i}`} className="h-16 rounded-xl bg-ivory-50/40" />
+              <div key={`empty-${i}`} className="h-12 rounded-xl bg-ivory-50/40 sm:h-16" />
             ))}
             {calendarDays.map((day) => {
               const dateStr = format(day, 'yyyy-MM-dd');
@@ -286,7 +288,7 @@ export function HolidaysPage() {
                     setIndStart(dateStr);
                     setIndEnd(dateStr);
                   }}
-                  className={`relative flex h-16 flex-col items-start justify-between rounded-xl border p-2 text-left text-xs transition-all ${bgClass} ${
+                  className={`relative flex h-12 flex-col items-start justify-between rounded-xl border p-1 text-left text-[11px] transition-all sm:h-16 sm:p-2 sm:text-xs ${bgClass} ${
                     selectedDate === dateStr ? 'ring-2 ring-forest ring-offset-1' : ''
                   }`}
                 >
