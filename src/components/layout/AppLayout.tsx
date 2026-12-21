@@ -11,6 +11,7 @@ import {
   Receipt,
   TrendingUp,
   BarChart3,
+  LineChart as LineChartIcon,
   Settings,
   LogOut,
   Menu,
@@ -18,10 +19,13 @@ import {
   Bell,
   UserCheck,
   MoreHorizontal,
+  Sun,
+  Moon,
 } from 'lucide-react';
 import { format } from 'date-fns';
 import { BrandLogo } from '@/components/BrandLogo';
 import { useAuth } from '@/contexts/AuthContext';
+import { useTheme } from '@/contexts/ThemeContext';
 import { SupabaseSetupBanner } from '@/components/ui/SupabaseSetupBanner';
 
 const NAV_ITEMS = [
@@ -34,6 +38,7 @@ const NAV_ITEMS = [
   { to: '/payments', label: 'Payments', icon: CreditCard },
   { to: '/expenses', label: 'Expenses', icon: Receipt },
   { to: '/profit-loss', label: 'Profit & Loss', icon: TrendingUp },
+  { to: '/analytics', label: 'Analytics', icon: LineChartIcon },
   { to: '/reports', label: 'Reports', icon: BarChart3 },
   { to: '/settings', label: 'Settings', icon: Settings },
 ];
@@ -47,6 +52,7 @@ const MOBILE_BOTTOM_TABS = [
 
 export function AppLayout() {
   const { profile, profileMissing, user, settings, isConfigured, signOut } = useAuth();
+  const { theme, toggleTheme } = useTheme();
   const navigate = useNavigate();
   const [mobileOpen, setMobileOpen] = useState(false);
   const [notifOpen, setNotifOpen] = useState(false);
@@ -62,7 +68,7 @@ export function AppLayout() {
   return (
     <div className="flex min-h-[100dvh] w-full overflow-x-clip bg-ivory text-ink">
       {/* Desktop Sidebar */}
-      <aside className="no-print hidden w-64 shrink-0 flex-col border-r border-forest-800/20 bg-forest text-white lg:sticky lg:top-0 lg:flex lg:h-screen">
+      <aside className="no-print hidden w-64 shrink-0 flex-col border-r border-forest-800/20 bg-forest text-white dark:border-[#272730] dark:bg-[#0D0D10] lg:sticky lg:top-0 lg:flex lg:h-screen">
         <div className="border-b border-white/10 px-5 py-5">
           <BrandLogo logoUrl={settings?.logo_url} darkBg />
         </div>
@@ -91,7 +97,7 @@ export function AppLayout() {
         </nav>
 
         <div className="border-t border-white/10 p-4">
-          <div className="rounded-xl bg-forest-700/70 px-3 py-2.5 text-xs">
+          <div className="rounded-xl bg-forest-700/70 px-3 py-2.5 text-xs dark:bg-[#1A1A20]">
             <div className="font-medium text-gold">Role: {(profile?.role || 'owner').toUpperCase()}</div>
             <div className="mt-0.5 truncate text-ivory-200/80">
               {profile?.full_name || user?.email || 'Owner Account'}
@@ -104,7 +110,7 @@ export function AppLayout() {
       {mobileOpen && (
         <div className="fixed inset-0 z-50 flex lg:hidden">
           <div className="fixed inset-0 bg-black/50 backdrop-blur-sm" onClick={() => setMobileOpen(false)} />
-          <aside className="safe-top safe-bottom relative z-10 flex w-72 max-w-[85vw] flex-col bg-forest text-white shadow-elevated">
+          <aside className="safe-top safe-bottom relative z-10 flex w-72 max-w-[85vw] flex-col bg-forest text-white shadow-elevated dark:border-r dark:border-[#272730] dark:bg-[#0D0D10]">
             <div className="flex items-center justify-between border-b border-white/10 px-4 py-4">
               <BrandLogo logoUrl={settings?.logo_url} darkBg />
               <button
@@ -137,7 +143,7 @@ export function AppLayout() {
               })}
             </nav>
             <div className="border-t border-white/10 p-4">
-              <div className="flex items-center justify-between rounded-xl bg-forest-700/70 px-3 py-2.5 text-xs">
+              <div className="flex items-center justify-between rounded-xl bg-forest-700/70 px-3 py-2.5 text-xs dark:bg-[#1A1A20]">
                 <div className="min-w-0">
                   <div className="font-semibold text-gold">{(profile?.role || 'owner').toUpperCase()}</div>
                   <div className="truncate text-ivory-200/80">
@@ -159,7 +165,7 @@ export function AppLayout() {
       {/* Main Content */}
       <div className="flex min-w-0 flex-1 flex-col">
         {/* Top Header */}
-        <header className="no-print safe-top sticky top-0 z-30 flex items-center justify-between border-b border-ivory-200 bg-white/95 px-3 py-2.5 backdrop-blur-sm sm:px-4 lg:px-8 lg:py-3">
+        <header className="no-print safe-top sticky top-0 z-30 flex items-center justify-between border-b border-ivory-200 bg-white/95 px-3 py-2.5 backdrop-blur-sm dark:bg-[#121216]/95 sm:px-4 lg:px-8 lg:py-3">
           <div className="flex min-w-0 items-center gap-2.5">
             <button
               onClick={() => setMobileOpen(true)}
@@ -184,6 +190,20 @@ export function AppLayout() {
           </div>
 
           <div className="flex shrink-0 items-center gap-2 sm:gap-3">
+            <button
+              type="button"
+              onClick={toggleTheme}
+              className="rounded-xl border border-ivory-200 bg-ivory-50 p-2 text-forest transition-colors hover:bg-ivory"
+              aria-label={theme === 'dark' ? 'Switch to light theme' : 'Switch to dark theme'}
+              title={theme === 'dark' ? 'Switch to light theme' : 'Switch to dark theme'}
+            >
+              {theme === 'dark' ? (
+                <Sun className="h-[18px] w-[18px] text-gold" />
+              ) : (
+                <Moon className="h-[18px] w-[18px]" />
+              )}
+            </button>
+
             <div className="relative">
               <button
                 onClick={() => setNotifOpen((prev) => !prev)}
@@ -264,7 +284,7 @@ export function AppLayout() {
         {/* Native-Style Mobile Bottom Tab Bar */}
         <nav
           aria-label="Mobile quick navigation"
-          className="no-print safe-bottom fixed inset-x-0 bottom-0 z-40 border-t border-ivory-200 bg-white/95 backdrop-blur-md lg:hidden"
+          className="no-print safe-bottom fixed inset-x-0 bottom-0 z-40 border-t border-ivory-200 bg-white/95 backdrop-blur-md dark:bg-[#121216]/95 lg:hidden"
         >
           <div className="grid grid-cols-5">
             {MOBILE_BOTTOM_TABS.map((tab) => {

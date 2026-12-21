@@ -1,13 +1,15 @@
 import React, { useState } from 'react';
 import { Navigate, useNavigate } from 'react-router-dom';
 import { toast } from 'sonner';
-import { Lock, Mail, User, ArrowRight } from 'lucide-react';
+import { Lock, Mail, User, ArrowRight, Sun, Moon } from 'lucide-react';
 import { BrandLogo } from '@/components/BrandLogo';
 import { useAuth } from '@/contexts/AuthContext';
+import { useTheme } from '@/contexts/ThemeContext';
 import { SupabaseSetupBanner } from '@/components/ui/SupabaseSetupBanner';
 
 export function LoginPage() {
   const { session, signIn, signUpOwner, sendPasswordReset, isConfigured } = useAuth();
+  const { theme, toggleTheme } = useTheme();
   const navigate = useNavigate();
   const [mode, setMode] = useState<'login' | 'signup' | 'reset'>('login');
   const [email, setEmail] = useState('');
@@ -48,7 +50,16 @@ export function LoginPage() {
   };
 
   return (
-    <div className="flex min-h-screen flex-col items-center justify-center bg-ivory p-4">
+    <div className="relative flex min-h-screen flex-col items-center justify-center bg-ivory p-4">
+      <button
+        type="button"
+        onClick={toggleTheme}
+        className="safe-top fixed right-4 top-4 rounded-xl border border-ivory-200 bg-white p-2.5 text-forest shadow-card hover:bg-ivory-50"
+        aria-label={theme === 'dark' ? 'Switch to light theme' : 'Switch to dark theme'}
+        title={theme === 'dark' ? 'Switch to light theme' : 'Switch to dark theme'}
+      >
+        {theme === 'dark' ? <Sun className="h-5 w-5 text-gold" /> : <Moon className="h-5 w-5" />}
+      </button>
       <div className="w-full max-w-md space-y-6">
         <div className="flex justify-center">
           <BrandLogo />

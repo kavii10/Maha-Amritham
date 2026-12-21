@@ -1,16 +1,17 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { format } from 'date-fns';
 import { toast } from 'sonner';
-import { FileText, Download, Printer, Share2, Search, Eye, X, Plus } from 'lucide-react';
+import { FileText, Download, Printer, Share2, Search, Eye, X, CreditCard } from 'lucide-react';
 import { useAuth } from '@/contexts/AuthContext';
 import {
   fetchCustomers,
   fetchMonthlyInvoices,
   generateMonthlyInvoiceForCustomer,
+  recordCustomerPayment,
 } from '@/services/api';
-import { formatCurrency } from '@/lib/calculations';
+import { formatCurrency, validatePaymentAmount } from '@/lib/calculations';
 import { generateInvoicePDF } from '@/lib/exportUtils';
-import type { Customer, MonthlyInvoice } from '@/types/database';
+import type { Customer, MonthlyInvoice, PaymentMethod } from '@/types/database';
 
 export function BillingPage() {
   const { isConfigured, settings } = useAuth();
@@ -20,12 +21,21 @@ export function BillingPage() {
 
   const [customers, setCustomers] = useState<Customer[]>([]);
   const [invoices, setInvoices] = useState<MonthlyInvoice[]>([]);
-  const [selectedCustomerId, setSelectedCustomerId] = useState('');
   const [generating, setGenerating] = useState(false);
 
   const [search, setSearch] = useState('');
   const [statusFilter, setStatusFilter] = useState<'all' | 'paid' | 'partially_paid' | 'finalized'>('all');
   const [previewInvoice, setPreviewInvoice] = useState<MonthlyInvoice | null>(null);
+
+  // Quick Add Payment Modal State
+  const [paymentTarget, setPaymentTarget] = useState<MonthlyInvoice | null>(null);
+  const [payAmount, setPayAmount] = useState('');
+  const [payDate, setPayDate] = useState(format(new Date(), 'yyyy-MM-dd'));
+  const [payMethod, setPayMethod] = useState<PaymentMethod>('upi');
+  const [payTxRef, setPayTxRef] = useState('');
+  const [payIsAdvance, setPayIsAdvance] = useState(false);
+  const [payNotes, setPayNotes] = useState('');
+  const [savingPayment, setSavingPayment] = useState(false);
 
   const loadBilling = async () => {
     if (!isConfigured) return;
@@ -35,7 +45,6 @@ export function BillingPage() {
         fetchMonthlyInvoices(year, month),
       ]);
       setCustomers(custs);
-      if (custs.length > 0 && !selectedCustomerId) setSelectedCustomerId(custs[0].id);
       setInvoices(invs);
     } catch (err) {
       toast.error(err instanceof Error ? err.message : 'Failed to load billing data');
@@ -46,44 +55,80 @@ export function BillingPage() {
     loadBilling();
   }, [isConfigured, year, month]);
 
-  const handleGenerateOne = async () => {
-    if (!selectedCustomerId) {
-      toast.error('Please select a customer first.');
+  const handleGenerateAllBills = async () => {
+    const activeCusts = customers.filter((c) => c.status === 'active');
+    if (activeCusts.length === 0) {
+      toast.info('No active customers found.');
       return;
     }
     setGenerating(true);
-    try {
-      await generateMonthlyInvoiceForCustomer({
-        customerId: selectedCustomerId,
-        year,
-        month,
-      });
-      toast.success('Monthly invoice generated from saved daily meal entries.');
-      await loadBilling();
-    } catch (err) {
-      toast.error(err instanceof Error ? err.message : 'Failed to generate invoice');
-    } finally {
-      setGenerating(false);
-    }
-  };
-
-  const handleGenerateAllActive = async () => {
-    const activeCusts = customers.filter((c) => c.status === 'active');
-    if (activeCusts.length === 0) return;
-    setGenerating(true);
     let created = 0;
-    let skipped = 0;
+    let updated = 0;
+    let failed = 0;
+
     for (const c of activeCusts) {
       try {
-        await generateMonthlyInvoiceForCustomer({ customerId: c.id, year, month });
-        created += 1;
+        const res = await generateMonthlyInvoiceForCustomer({ customerId: c.id, year, month });
+        if (res.mode === 'created') created += 1;
+        else if (res.mode === 'updated') updated += 1;
       } catch {
-        skipped += 1;
+        failed += 1;
       }
     }
+
     setGenerating(false);
-    toast.success(`Generated ${created} invoices (${skipped} already existed).`);
+    if (failed > 0) {
+      toast.warning(`Bills generated: ${created} new, ${updated} recalculated (${failed} failed).`);
+    } else if (created === 0 && updated === 0) {
+      toast.info('No saved daily meal entries found for this month.');
+    } else {
+      toast.success(`Bills ready: ${created} new, ${updated} updated from saved meal entries.`);
+    }
     await loadBilling();
+  };
+
+  const openPaymentModal = (inv: MonthlyInvoice) => {
+    const due = Number(inv.remaining_balance || 0);
+    setPaymentTarget(inv);
+    setPayAmount(due > 0 ? String(due) : '');
+    setPayDate(format(new Date(), 'yyyy-MM-dd'));
+    setPayMethod('upi');
+    setPayTxRef('');
+    setPayIsAdvance(due <= 0);
+    setPayNotes('');
+  };
+
+  const handleSavePayment = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!paymentTarget) return;
+    const numericAmount = Number(payAmount);
+    const outstanding = Number(paymentTarget.remaining_balance || 0);
+    const check = validatePaymentAmount(numericAmount, outstanding, payIsAdvance);
+    if (!check.valid) {
+      toast.error(check.error);
+      return;
+    }
+    setSavingPayment(true);
+    try {
+      await recordCustomerPayment({
+        customer_id: paymentTarget.customer_id,
+        payment_date: payDate,
+        amount: numericAmount,
+        payment_method: payMethod,
+        transaction_ref: payTxRef || undefined,
+        idempotency_key: `${paymentTarget.customer_id}-${payDate}-${numericAmount}-${Date.now()}`,
+        is_advance: payIsAdvance,
+        invoice_id: paymentTarget.id,
+        notes: payNotes || undefined,
+      });
+      toast.success(`Payment recorded for ${paymentTarget.customers?.full_name || 'customer'}.`);
+      setPaymentTarget(null);
+      await loadBilling();
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : 'Failed to record payment');
+    } finally {
+      setSavingPayment(false);
+    }
   };
 
   const handleWhatsAppShare = async (inv: MonthlyInvoice) => {
@@ -91,7 +136,7 @@ export function BillingPage() {
     const message =
       `*Maha Amritham — Monthly Meal Bill*\n` +
       `Invoice: ${inv.invoice_number}\n` +
-      `Customer: ${inv.customers?.full_name} (${inv.customers?.customer_code})\n` +
+      `Customer: ${inv.customers?.full_name}\n` +
       `Period: ${monthLabel}\n` +
       `Breakfast: ${formatCurrency(inv.breakfast_total)}\n` +
       `Lunch: ${formatCurrency(inv.lunch_total)}\n` +
@@ -122,8 +167,7 @@ export function BillingPage() {
         const q = search.toLowerCase();
         return (
           inv.invoice_number.toLowerCase().includes(q) ||
-          (inv.customers?.full_name || '').toLowerCase().includes(q) ||
-          (inv.customers?.customer_code || '').toLowerCase().includes(q)
+          (inv.customers?.full_name || '').toLowerCase().includes(q)
         );
       }
       return true;
@@ -158,39 +202,14 @@ export function BillingPage() {
             onChange={(e) => setYear(Number(e.target.value))}
             className="w-24 rounded-xl border border-ivory-200 bg-white px-3 py-2 text-sm font-medium"
           />
-        </div>
-      </div>
-
-      {/* Generate Controls */}
-      <div className="flex flex-col gap-3 rounded-2xl border border-ivory-200 bg-white p-4 shadow-card lg:flex-row lg:items-center lg:justify-between">
-        <div className="flex flex-wrap items-center gap-2">
-          <select
-            value={selectedCustomerId}
-            onChange={(e) => setSelectedCustomerId(e.target.value)}
-            className="min-w-[220px] rounded-xl border border-ivory-200 bg-ivory-50 px-3 py-2 text-sm"
-          >
-            {customers.map((c) => (
-              <option key={c.id} value={c.id}>
-                {c.full_name} ({c.customer_code})
-              </option>
-            ))}
-          </select>
           <button
-            onClick={handleGenerateOne}
+            onClick={handleGenerateAllBills}
             disabled={generating || !isConfigured}
-            className="inline-flex items-center gap-1.5 rounded-xl bg-forest px-4 py-2 text-sm font-semibold text-white hover:bg-forest-700 disabled:opacity-50"
+            className="inline-flex items-center gap-2 rounded-xl bg-forest px-4 py-2 text-sm font-semibold text-white shadow-sm hover:bg-forest-700 disabled:opacity-50"
           >
-            <Plus className="h-4 w-4" /> Generate Bill
+            <FileText className="h-4 w-4" /> {generating ? 'Generating...' : 'Generate Bill'}
           </button>
         </div>
-
-        <button
-          onClick={handleGenerateAllActive}
-          disabled={generating || !isConfigured}
-          className="inline-flex items-center gap-2 rounded-xl border border-forest bg-forest-50 px-4 py-2 text-sm font-semibold text-forest hover:bg-forest-100 disabled:opacity-50"
-        >
-          <FileText className="h-4 w-4" /> Generate All Active Customers
-        </button>
       </div>
 
       {/* Search & Filter */}
@@ -277,22 +296,28 @@ export function BillingPage() {
                   </div>
                 </div>
               </div>
-              <div className="mt-3 grid grid-cols-3 gap-2 border-t border-ivory-100 pt-3">
+              <div className="mt-3 grid grid-cols-4 gap-1.5 border-t border-ivory-100 pt-3">
+                <button
+                  onClick={() => openPaymentModal(inv)}
+                  className="inline-flex items-center justify-center gap-1 rounded-xl bg-forest px-2 py-2 text-[11px] font-semibold text-white hover:bg-forest-700"
+                >
+                  <CreditCard className="h-3.5 w-3.5" /> Pay
+                </button>
                 <button
                   onClick={() => setPreviewInvoice(inv)}
-                  className="inline-flex items-center justify-center gap-1 rounded-xl bg-forest-50 py-2 text-xs font-semibold text-forest"
+                  className="inline-flex items-center justify-center gap-1 rounded-xl bg-forest-50 py-2 text-[11px] font-semibold text-forest"
                 >
                   <Eye className="h-3.5 w-3.5" /> View
                 </button>
                 <button
                   onClick={() => void generateInvoicePDF(inv, settings)}
-                  className="inline-flex items-center justify-center gap-1 rounded-xl bg-gold-50 py-2 text-xs font-semibold text-gold-600"
+                  className="inline-flex items-center justify-center gap-1 rounded-xl bg-gold-50 py-2 text-[11px] font-semibold text-gold-600"
                 >
                   <Download className="h-3.5 w-3.5" /> PDF
                 </button>
                 <button
                   onClick={() => handleWhatsAppShare(inv)}
-                  className="inline-flex items-center justify-center gap-1 rounded-xl bg-forest-50 py-2 text-xs font-semibold text-status-success"
+                  className="inline-flex items-center justify-center gap-1 rounded-xl bg-forest-50 py-2 text-[11px] font-semibold text-status-success"
                 >
                   <Share2 className="h-3.5 w-3.5" /> Share
                 </button>
@@ -331,9 +356,8 @@ export function BillingPage() {
                     <td className="px-4 py-3 font-mono text-xs font-semibold text-forest">
                       {inv.invoice_number}
                     </td>
-                    <td className="px-4 py-3">
-                      <div className="font-medium">{inv.customers?.full_name}</div>
-                      <div className="text-xs text-ink-muted">{inv.customers?.customer_code}</div>
+                    <td className="px-4 py-3 font-medium">
+                      {inv.customers?.full_name}
                     </td>
                     <td className="px-4 py-3 text-right font-medium">{formatCurrency(inv.current_charges)}</td>
                     <td className="px-4 py-3 text-right text-ink-muted">{formatCurrency(inv.previous_balance)}</td>
@@ -355,7 +379,14 @@ export function BillingPage() {
                       </span>
                     </td>
                     <td className="px-4 py-3 text-right">
-                      <div className="inline-flex items-center gap-1">
+                      <div className="inline-flex items-center gap-1.5">
+                        <button
+                          onClick={() => openPaymentModal(inv)}
+                          className="inline-flex items-center gap-1 rounded-lg bg-forest px-2.5 py-1 text-xs font-semibold text-white hover:bg-forest-700"
+                          title="Add Payment"
+                        >
+                          <CreditCard className="h-3.5 w-3.5" /> Add Payment
+                        </button>
                         <button
                           onClick={() => setPreviewInvoice(inv)}
                           className="rounded-lg p-1.5 text-forest hover:bg-forest-50"
@@ -386,6 +417,121 @@ export function BillingPage() {
           </table>
         </div>
       </div>
+
+      {/* Quick Add Payment Modal */}
+      {paymentTarget && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center overflow-y-auto bg-black/50 p-4 backdrop-blur-sm">
+          <div className="my-auto max-h-[90dvh] w-full max-w-md overflow-y-auto rounded-2xl bg-white p-6 shadow-elevated">
+            <div className="flex items-center justify-between border-b border-ivory-200 pb-3">
+              <div>
+                <h2 className="flex items-center gap-2 font-serif text-lg font-bold text-forest">
+                  <CreditCard className="h-5 w-5" /> Add Payment
+                </h2>
+                <p className="text-xs text-ink-muted">
+                  {paymentTarget.customers?.full_name} • {paymentTarget.invoice_number}
+                </p>
+              </div>
+              <button onClick={() => setPaymentTarget(null)} className="rounded-lg p-1 hover:bg-ivory">
+                <X className="h-5 w-5" />
+              </button>
+            </div>
+
+            <form onSubmit={handleSavePayment} className="mt-4 space-y-3.5">
+              <div className="rounded-xl bg-gold-50 px-3 py-2 text-xs text-terracotta">
+                Remaining Balance Due: <strong>{formatCurrency(paymentTarget.remaining_balance)}</strong>
+              </div>
+
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="mb-1 block text-xs font-medium">Amount (₹) *</label>
+                  <input
+                    type="number"
+                    step="0.01"
+                    min="0.01"
+                    required
+                    value={payAmount}
+                    onChange={(e) => setPayAmount(e.target.value)}
+                    className="w-full rounded-xl border border-ivory-200 px-3 py-2 text-sm"
+                  />
+                </div>
+                <div>
+                  <label className="mb-1 block text-xs font-medium">Payment Date *</label>
+                  <input
+                    type="date"
+                    required
+                    value={payDate}
+                    onChange={(e) => setPayDate(e.target.value)}
+                    className="w-full rounded-xl border border-ivory-200 px-3 py-2 text-sm"
+                  />
+                </div>
+              </div>
+
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="mb-1 block text-xs font-medium">Method</label>
+                  <select
+                    value={payMethod}
+                    onChange={(e) => setPayMethod(e.target.value as PaymentMethod)}
+                    className="w-full rounded-xl border border-ivory-200 bg-white px-3 py-2 text-sm"
+                  >
+                    <option value="cash">Cash</option>
+                    <option value="upi">UPI</option>
+                    <option value="bank_transfer">Bank Transfer</option>
+                    <option value="other">Other</option>
+                  </select>
+                </div>
+                <div>
+                  <label className="mb-1 block text-xs font-medium">Transaction Ref</label>
+                  <input
+                    type="text"
+                    value={payTxRef}
+                    onChange={(e) => setPayTxRef(e.target.value)}
+                    placeholder="Optional UTR / Ref"
+                    className="w-full rounded-xl border border-ivory-200 px-3 py-2 text-sm"
+                  />
+                </div>
+              </div>
+
+              <label className="flex items-center gap-2 text-xs">
+                <input
+                  type="checkbox"
+                  checked={payIsAdvance}
+                  onChange={(e) => setPayIsAdvance(e.target.checked)}
+                  className="h-4 w-4 accent-forest"
+                />
+                <span>Record as Advance Payment (allows exceeding balance)</span>
+              </label>
+
+              <div>
+                <label className="mb-1 block text-xs font-medium">Notes</label>
+                <input
+                  type="text"
+                  value={payNotes}
+                  onChange={(e) => setPayNotes(e.target.value)}
+                  className="w-full rounded-xl border border-ivory-200 px-3 py-2 text-sm"
+                />
+              </div>
+
+              <div className="flex justify-end gap-3 pt-2">
+                <button
+                  type="button"
+                  onClick={() => setPaymentTarget(null)}
+                  className="rounded-xl border border-ivory-200 px-4 py-2 text-sm font-medium"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  disabled={savingPayment}
+                  className="rounded-xl bg-forest px-5 py-2 text-sm font-semibold text-white hover:bg-forest-700 disabled:opacity-50"
+                >
+                  {savingPayment ? 'Saving...' : 'Save Payment'}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
 
       {/* Invoice Preview Modal */}
       {previewInvoice && (
@@ -419,7 +565,6 @@ export function BillingPage() {
                 <div>
                   <div className="text-xs text-ink-muted">Billed To</div>
                   <div className="font-bold text-forest">{previewInvoice.customers?.full_name}</div>
-                  <div className="text-xs text-ink-muted">{previewInvoice.customers?.customer_code}</div>
                 </div>
                 <div className="text-right">
                   <div className="text-xs text-ink-muted">Billing Period</div>

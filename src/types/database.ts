@@ -26,9 +26,9 @@ export interface Customer {
   id: string;
   customer_code: string;
   full_name: string;
-  phone: string;
+  phone: string | null;
   alternate_phone: string | null;
-  address: string;
+  address: string | null;
   joining_date: string;
   status: 'active' | 'inactive';
   notes: string | null;

@@ -1,10 +1,9 @@
 import React, { useEffect, useState } from 'react';
 import { toast } from 'sonner';
-import { Save, Shield, History, Upload } from 'lucide-react';
+import { Save, Shield, Upload } from 'lucide-react';
 import { useAuth } from '@/contexts/AuthContext';
-import { fetchAuditLogs, updateBusinessSettings } from '@/services/api';
+import { updateBusinessSettings } from '@/services/api';
 import { requireSupabase } from '@/lib/supabase';
-import type { AuditLog } from '@/types/database';
 
 export function SettingsPage() {
   const { isConfigured, settings, refreshSettings, profile } = useAuth();
@@ -13,10 +12,7 @@ export function SettingsPage() {
   const [phone, setPhone] = useState(settings?.phone || '');
   const [email, setEmail] = useState(settings?.email || '');
   const [address, setAddress] = useState(settings?.address || '');
-  const [threshold, setThreshold] = useState(settings?.high_quantity_warning_threshold || 10);
   const [saving, setSaving] = useState(false);
-
-  const [auditLogs, setAuditLogs] = useState<AuditLog[]>([]);
 
   useEffect(() => {
     if (settings) {
@@ -25,16 +21,8 @@ export function SettingsPage() {
       setPhone(settings.phone || '');
       setEmail(settings.email || '');
       setAddress(settings.address || '');
-      setThreshold(settings.high_quantity_warning_threshold || 10);
     }
   }, [settings]);
-
-  useEffect(() => {
-    if (!isConfigured) return;
-    fetchAuditLogs(30)
-      .then(setAuditLogs)
-      .catch(() => {});
-  }, [isConfigured]);
 
   const handleSaveSettings = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -50,7 +38,6 @@ export function SettingsPage() {
         phone: phone || null,
         email: email || null,
         address: address || null,
-        high_quantity_warning_threshold: Number(threshold) || 10,
       });
       await refreshSettings();
       toast.success('Business settings updated.');
@@ -80,9 +67,9 @@ export function SettingsPage() {
   return (
     <div className="space-y-6">
       <div>
-        <h1 className="font-serif text-2xl font-bold text-forest">Settings & Audit Trail</h1>
+        <h1 className="font-serif text-2xl font-bold text-forest">Settings</h1>
         <p className="text-sm text-ink-muted">
-          Configure Maha Amritham business profile, role access architecture, and review audit logs.
+          Configure Maha Amritham business profile and role access architecture.
         </p>
       </div>
 
@@ -143,30 +130,18 @@ export function SettingsPage() {
             />
           </div>
 
-          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-            <div>
-              <label className="mb-1 block text-xs font-medium">High-Qty Warning Threshold</label>
+          <div>
+            <label className="mb-1 block text-xs font-medium">Company Logo</label>
+            <label className="flex cursor-pointer items-center gap-2 rounded-xl border border-dashed border-ivory-200 bg-ivory-50 px-3 py-2 text-xs text-ink-muted hover:bg-ivory">
+              <Upload className="h-4 w-4 text-forest" />
+              <span>Upload Logo Asset</span>
               <input
-                type="number"
-                min={1}
-                value={threshold}
-                onChange={(e) => setThreshold(Number(e.target.value))}
-                className="w-full rounded-xl border border-ivory-200 px-3 py-2 text-sm"
+                type="file"
+                accept="image/*"
+                className="hidden"
+                onChange={(e) => e.target.files?.[0] && handleLogoUpload(e.target.files[0])}
               />
-            </div>
-            <div>
-              <label className="mb-1 block text-xs font-medium">Company Logo</label>
-              <label className="flex cursor-pointer items-center gap-2 rounded-xl border border-dashed border-ivory-200 bg-ivory-50 px-3 py-2 text-xs text-ink-muted hover:bg-ivory">
-                <Upload className="h-4 w-4 text-forest" />
-                <span>Upload Logo Asset</span>
-                <input
-                  type="file"
-                  accept="image/*"
-                  className="hidden"
-                  onChange={(e) => e.target.files?.[0] && handleLogoUpload(e.target.files[0])}
-                />
-              </label>
-            </div>
+            </label>
           </div>
 
           <button
@@ -209,42 +184,6 @@ export function SettingsPage() {
             </div>
           </div>
         </div>
-      </div>
-
-      {/* Audit Logs */}
-      <div className="rounded-2xl border border-ivory-200 bg-white p-6 shadow-card">
-        <div className="mb-4 flex items-center gap-2 text-forest">
-          <History className="h-5 w-5" />
-          <h2 className="font-serif text-lg font-bold">Recent Audit Logs</h2>
-        </div>
-        {auditLogs.length === 0 ? (
-          <p className="text-xs text-ink-muted">No audit logs recorded yet.</p>
-        ) : (
-          <div className="overflow-x-auto">
-            <table className="w-full text-left text-xs">
-              <thead className="border-b border-ivory-200 text-ink-muted">
-                <tr>
-                  <th className="py-2">Timestamp</th>
-                  <th className="py-2">Entity</th>
-                  <th className="py-2">Action</th>
-                  <th className="py-2">Actor</th>
-                  <th className="py-2">Reason</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-ivory-100">
-                {auditLogs.map((log) => (
-                  <tr key={log.id}>
-                    <td className="py-2 text-ink-muted">{log.created_at.slice(0, 19).replace('T', ' ')}</td>
-                    <td className="py-2 font-medium">{log.entity_type}</td>
-                    <td className="py-2 font-semibold text-forest">{log.action}</td>
-                    <td className="py-2 text-ink-muted">{log.actor_email || '-'}</td>
-                    <td className="py-2 text-ink-muted">{log.reason || '-'}</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        )}
       </div>
     </div>
   );

@@ -12,24 +12,7 @@ import {
   CheckCircle2,
   ArrowUpRight,
 } from 'lucide-react';
-import {
-  ResponsiveContainer,
-  AreaChart,
-  Area,
-  BarChart,
-  Bar,
-  LineChart,
-  Line,
-  PieChart,
-  Pie,
-  Cell,
-  XAxis,
-  YAxis,
-  CartesianGrid,
-  Tooltip,
-  Legend,
-} from 'recharts';
-import { format, parseISO, startOfMonth, endOfMonth, startOfWeek, endOfWeek, subDays } from 'date-fns';
+import { format, startOfMonth, endOfMonth, startOfWeek, endOfWeek } from 'date-fns';
 import { Link } from 'react-router-dom';
 import { toast } from 'sonner';
 import { useAuth } from '@/contexts/AuthContext';
@@ -42,7 +25,7 @@ import {
   fetchMonthlyInvoices,
   fetchPayments,
 } from '@/services/api';
-import { calculateProfitAndLoss, formatCurrency, roundMoney } from '@/lib/calculations';
+import { calculateProfitAndLoss, formatCurrency } from '@/lib/calculations';
 import type {
   Customer,
   DailyEntry,
@@ -54,8 +37,6 @@ import type {
 } from '@/types/database';
 
 type DateRangePreset = 'today' | 'week' | 'month' | 'custom';
-
-const CHART_COLORS = ['#174D38', '#D5A34D', '#6E382B', '#31845A', '#4A7C59', '#9B6A6C'];
 
 export function DashboardPage() {
   const { isConfigured } = useAuth();
@@ -201,81 +182,6 @@ export function DashboardPage() {
     [rangeRevenue, rangeCollected, rangeExpenses]
   );
 
-  // Chart 1: Daily Revenue
-  const dailyRevenueData = useMemo(() => {
-    const map = new Map<string, number>();
-    for (let i = 13; i >= 0; i--) {
-      const d = format(subDays(new Date(), i), 'yyyy-MM-dd');
-      map.set(d, 0);
-    }
-    for (const e of entries) {
-      if (map.has(e.entry_date)) {
-        map.set(e.entry_date, roundMoney((map.get(e.entry_date) || 0) + Number(e.total_amount)));
-      }
-    }
-    return Array.from(map.entries()).map(([date, revenue]) => ({
-      date: format(parseISO(date), 'dd MMM'),
-      revenue,
-    }));
-  }, [entries]);
-
-  // Chart 2 & 3: Monthly Income vs Expenses & Profit Trend
-  const monthlyTrendData = useMemo(() => {
-    const map = new Map<string, { month: string; income: number; expenses: number; profit: number }>();
-    const addKey = (dateStr: string) => {
-      const key = dateStr.slice(0, 7);
-      if (!map.has(key)) {
-        map.set(key, {
-          month: format(parseISO(`${key}-01`), 'MMM yyyy'),
-          income: 0,
-          expenses: 0,
-          profit: 0,
-        });
-      }
-      return map.get(key)!;
-    };
-    for (const e of entries) {
-      const item = addKey(e.entry_date);
-      item.income = roundMoney(item.income + Number(e.total_amount));
-    }
-    for (const ex of expenses) {
-      if (ex.status !== 'active') continue;
-      const item = addKey(ex.expense_date);
-      item.expenses = roundMoney(item.expenses + Number(ex.amount));
-    }
-    for (const val of map.values()) {
-      val.profit = roundMoney(val.income - val.expenses);
-    }
-    return Array.from(map.entries())
-      .sort((a, b) => a[0].localeCompare(b[0]))
-      .map(([, v]) => v);
-  }, [entries, expenses]);
-
-  // Chart 4: Expense Category Breakdown
-  const expenseCategoryData = useMemo(() => {
-    const map = new Map<string, number>();
-    for (const ex of expenses) {
-      if (ex.status !== 'active' || ex.expense_date < rangeStart || ex.expense_date > rangeEnd) continue;
-      const cat = ex.expense_categories?.name || 'Other';
-      map.set(cat, roundMoney((map.get(cat) || 0) + Number(ex.amount)));
-    }
-    return Array.from(map.entries()).map(([name, value]) => ({ name, value }));
-  }, [expenses, rangeStart, rangeEnd]);
-
-  // Chart 5: Meal-wise Revenue
-  const mealWiseData = useMemo(() => {
-    const totals = { breakfast: 0, lunch: 0, dinner: 0 };
-    for (const e of rangeEntries) {
-      totals[e.meal_timing] = roundMoney(totals[e.meal_timing] + Number(e.total_amount));
-    }
-    return [
-      { meal: 'Breakfast', revenue: totals.breakfast },
-      { meal: 'Lunch', revenue: totals.lunch },
-      { meal: 'Dinner', revenue: totals.dinner },
-    ];
-  }, [rangeEntries]);
-
-  // Customers missing today's entries
   const customersMissingToday = useMemo(() => {
     const enteredIds = new Set(todayEntries.map((e) => e.customer_id));
     return activeCustomers.filter((c) => !enteredIds.has(c.id));
@@ -385,99 +291,6 @@ export function DashboardPage() {
         })}
       </div>
 
-      {/* Charts Grid */}
-      <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
-        {/* 1. Daily Revenue Chart */}
-        <div className="min-w-0 rounded-2xl border border-ivory-200 bg-white p-4 shadow-card sm:p-5">
-          <h3 className="mb-4 font-serif text-base font-semibold text-forest">Daily Revenue (Last 14 Days)</h3>
-          <div className="h-56 sm:h-64">
-            <ResponsiveContainer width="100%" height="100%">
-              <AreaChart data={dailyRevenueData}>
-                <CartesianGrid strokeDasharray="3 3" stroke="#EFE6D5" />
-                <XAxis dataKey="date" tick={{ fontSize: 11 }} />
-                <YAxis tick={{ fontSize: 11 }} />
-                <Tooltip formatter={(val: number) => formatCurrency(val)} />
-                <Area type="monotone" dataKey="revenue" stroke="#174D38" fill="#D5E7DD" strokeWidth={2} />
-              </AreaChart>
-            </ResponsiveContainer>
-          </div>
-        </div>
-
-        {/* 2. Monthly Income vs Expenses */}
-        <div className="rounded-2xl border border-ivory-200 bg-white p-5 shadow-card">
-          <h3 className="mb-4 font-serif text-base font-semibold text-forest">Monthly Income vs Expenses</h3>
-          <div className="h-64">
-            <ResponsiveContainer width="100%" height="100%">
-              <BarChart data={monthlyTrendData}>
-                <CartesianGrid strokeDasharray="3 3" stroke="#EFE6D5" />
-                <XAxis dataKey="month" tick={{ fontSize: 11 }} />
-                <YAxis tick={{ fontSize: 11 }} />
-                <Tooltip formatter={(val: number) => formatCurrency(val)} />
-                <Legend />
-                <Bar dataKey="income" name="Income" fill="#174D38" radius={[6, 6, 0, 0]} />
-                <Bar dataKey="expenses" name="Expenses" fill="#6E382B" radius={[6, 6, 0, 0]} />
-              </BarChart>
-            </ResponsiveContainer>
-          </div>
-        </div>
-
-        {/* 3. Monthly Profit Trend */}
-        <div className="rounded-2xl border border-ivory-200 bg-white p-5 shadow-card">
-          <h3 className="mb-4 font-serif text-base font-semibold text-forest">Monthly Profit Trend</h3>
-          <div className="h-64">
-            <ResponsiveContainer width="100%" height="100%">
-              <LineChart data={monthlyTrendData}>
-                <CartesianGrid strokeDasharray="3 3" stroke="#EFE6D5" />
-                <XAxis dataKey="month" tick={{ fontSize: 11 }} />
-                <YAxis tick={{ fontSize: 11 }} />
-                <Tooltip formatter={(val: number) => formatCurrency(val)} />
-                <Line type="monotone" dataKey="profit" name="Operating Profit" stroke="#D5A34D" strokeWidth={3} dot={{ r: 4 }} />
-              </LineChart>
-            </ResponsiveContainer>
-          </div>
-        </div>
-
-        {/* 4. Expense Category Breakdown + 5. Meal-wise Revenue */}
-        <div className="grid grid-cols-1 gap-6 sm:grid-cols-2">
-          <div className="rounded-2xl border border-ivory-200 bg-white p-5 shadow-card">
-            <h3 className="mb-3 font-serif text-base font-semibold text-forest">Expense Breakdown</h3>
-            <div className="h-56">
-              {expenseCategoryData.length === 0 ? (
-                <div className="flex h-full items-center justify-center text-xs text-ink-muted">
-                  No expenses recorded for this period.
-                </div>
-              ) : (
-                <ResponsiveContainer width="100%" height="100%">
-                  <PieChart>
-                    <Pie data={expenseCategoryData} dataKey="value" nameKey="name" innerRadius={40} outerRadius={72}>
-                      {expenseCategoryData.map((_, idx) => (
-                        <Cell key={idx} fill={CHART_COLORS[idx % CHART_COLORS.length]} />
-                      ))}
-                    </Pie>
-                    <Tooltip formatter={(val: number) => formatCurrency(val)} />
-                  </PieChart>
-                </ResponsiveContainer>
-              )}
-            </div>
-          </div>
-
-          <div className="rounded-2xl border border-ivory-200 bg-white p-5 shadow-card">
-            <h3 className="mb-3 font-serif text-base font-semibold text-forest">Meal-wise Revenue</h3>
-            <div className="h-56">
-              <ResponsiveContainer width="100%" height="100%">
-                <BarChart data={mealWiseData} layout="vertical">
-                  <CartesianGrid strokeDasharray="3 3" stroke="#EFE6D5" />
-                  <XAxis type="number" tick={{ fontSize: 10 }} />
-                  <YAxis dataKey="meal" type="category" width={68} tick={{ fontSize: 11 }} />
-                  <Tooltip formatter={(val: number) => formatCurrency(val)} />
-                  <Bar dataKey="revenue" fill="#D5A34D" radius={[0, 6, 6, 0]} />
-                </BarChart>
-              </ResponsiveContainer>
-            </div>
-          </div>
-        </div>
-      </div>
-
       {/* Operational Panels */}
       <div className="grid grid-cols-1 gap-6 lg:grid-cols-3">
         {/* Today's Meal Entry Status */}
@@ -536,7 +349,7 @@ export function DashboardPage() {
               {customersMissingToday.slice(0, 8).map((c) => (
                 <li key={c.id} className="flex items-center justify-between rounded-xl bg-ivory-50 px-3 py-2">
                   <span className="font-medium text-ink">{c.full_name}</span>
-                  <span className="text-ink-muted">{c.customer_code}</span>
+                  {c.phone && <span className="text-ink-muted">{c.phone}</span>}
                 </li>
               ))}
             </ul>
@@ -630,7 +443,7 @@ export function DashboardPage() {
                 <div key={c.id} className="flex items-center justify-between rounded-xl bg-ivory-50 px-3 py-2 text-xs">
                   <div>
                     <span className="font-semibold text-ink">{c.full_name}</span>
-                    <span className="ml-2 text-ink-muted">{c.phone}</span>
+                    {c.phone && <span className="ml-2 text-ink-muted">{c.phone}</span>}
                   </div>
                   <span
                     className={`rounded-full px-2 py-0.5 text-[10px] font-semibold uppercase ${

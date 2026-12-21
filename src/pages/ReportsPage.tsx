@@ -284,7 +284,7 @@ export function ReportsPage() {
             <option value="all">All Customers</option>
             {customers.map((c) => (
               <option key={c.id} value={c.id}>
-                {c.full_name} ({c.customer_code})
+                {c.full_name}
               </option>
             ))}
           </select>

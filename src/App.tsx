@@ -1,11 +1,13 @@
 import React, { useEffect } from 'react';
-import { BrowserRouter, Navigate, Route, Routes } from 'react-router-dom';
+import { createBrowserRouter, Navigate, RouterProvider } from 'react-router-dom';
 import { Toaster } from 'sonner';
 import { initNativeAndroidBridge } from '@/lib/nativeBridge';
 import { AuthProvider, useAuth } from '@/contexts/AuthContext';
+import { ThemeProvider } from '@/contexts/ThemeContext';
 import { AppLayout } from '@/components/layout/AppLayout';
 import { LoginPage } from '@/pages/LoginPage';
 import { DashboardPage } from '@/pages/DashboardPage';
+import { AnalyticsPage } from '@/pages/AnalyticsPage';
 import { CustomersPage } from '@/pages/CustomersPage';
 import { MenuPage } from '@/pages/MenuPage';
 import { DailyMealEntryPage } from '@/pages/DailyMealEntryPage';
@@ -37,41 +39,51 @@ function ProtectedRoute({ children }: { children: React.ReactNode }) {
   return <>{children}</>;
 }
 
+const router = createBrowserRouter([
+  {
+    path: '/login',
+    element: <LoginPage />,
+  },
+  {
+    path: '/',
+    element: (
+      <ProtectedRoute>
+        <AppLayout />
+      </ProtectedRoute>
+    ),
+    children: [
+      { index: true, element: <DashboardPage /> },
+      { path: 'analytics', element: <AnalyticsPage /> },
+      { path: 'customers', element: <CustomersPage /> },
+      { path: 'menu', element: <MenuPage /> },
+      { path: 'daily-meals', element: <DailyMealEntryPage /> },
+      { path: 'holidays', element: <HolidaysPage /> },
+      { path: 'billing', element: <BillingPage /> },
+      { path: 'payments', element: <PaymentsPage /> },
+      { path: 'expenses', element: <ExpensesPage /> },
+      { path: 'profit-loss', element: <ProfitLossPage /> },
+      { path: 'reports', element: <ReportsPage /> },
+      { path: 'settings', element: <SettingsPage /> },
+    ],
+  },
+  {
+    path: '*',
+    element: <Navigate to="/" replace />,
+  },
+]);
+
 export function App() {
   useEffect(() => {
     void initNativeAndroidBridge();
   }, []);
 
   return (
-    <AuthProvider>
-      <Toaster position="top-center" richColors offset={16} />
-      <BrowserRouter>
-        <Routes>
-          <Route path="/login" element={<LoginPage />} />
-          <Route
-            path="/"
-            element={
-              <ProtectedRoute>
-                <AppLayout />
-              </ProtectedRoute>
-            }
-          >
-            <Route index element={<DashboardPage />} />
-            <Route path="customers" element={<CustomersPage />} />
-            <Route path="menu" element={<MenuPage />} />
-            <Route path="daily-meals" element={<DailyMealEntryPage />} />
-            <Route path="holidays" element={<HolidaysPage />} />
-            <Route path="billing" element={<BillingPage />} />
-            <Route path="payments" element={<PaymentsPage />} />
-            <Route path="expenses" element={<ExpensesPage />} />
-            <Route path="profit-loss" element={<ProfitLossPage />} />
-            <Route path="reports" element={<ReportsPage />} />
-            <Route path="settings" element={<SettingsPage />} />
-          </Route>
-          <Route path="*" element={<Navigate to="/" replace />} />
-        </Routes>
-      </BrowserRouter>
-    </AuthProvider>
+    <ThemeProvider>
+      <AuthProvider>
+        <Toaster position="top-center" richColors offset={16} />
+        <RouterProvider router={router} />
+      </AuthProvider>
+    </ThemeProvider>
   );
 }
 

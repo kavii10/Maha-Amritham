@@ -18,10 +18,10 @@ import { ConfirmDialog } from '@/components/ui/ConfirmDialog';
 
 const customerSchema = z.object({
   full_name: z.string().trim().min(2, 'Full name is required'),
-  phone: z.string().trim().min(8, 'Valid phone number is required'),
+  phone: z.string().trim().optional().nullable(),
   alternate_phone: z.string().trim().optional().nullable(),
-  address: z.string().trim().min(2, 'Address is required'),
-  joining_date: z.string().min(1, 'Joining date is required'),
+  address: z.string().trim().optional().nullable(),
+  joining_date: z.string().optional(),
   status: z.enum(['active', 'inactive']),
   notes: z.string().trim().optional().nullable(),
 });
@@ -114,10 +114,10 @@ export function CustomersPage() {
       await upsertCustomer(
         {
           full_name: values.full_name,
-          phone: values.phone,
+          phone: values.phone || '',
           alternate_phone: values.alternate_phone || null,
-          address: values.address,
-          joining_date: values.joining_date,
+          address: values.address || '',
+          joining_date: values.joining_date || format(new Date(), 'yyyy-MM-dd'),
           status: values.status,
           notes: values.notes || null,
         },
@@ -174,19 +174,47 @@ export function CustomersPage() {
         const q = search.toLowerCase();
         return (
           c.full_name.toLowerCase().includes(q) ||
-          c.phone.toLowerCase().includes(q) ||
-          c.customer_code.toLowerCase().includes(q)
+          (c.phone || '').toLowerCase().includes(q)
         );
       }
       return true;
     });
   }, [customers, search, statusFilter]);
 
-  const profileBalance = useMemo(() => {
-    return profileInvoices
+  const profileSummary = useMemo(() => {
+    const activeEntries = profileEntries.filter((e) => e.status !== 'cancelled');
+    const totalMealAmount = activeEntries.reduce((sum, e) => sum + Number(e.total_amount || 0), 0);
+    const totalBilled = profileInvoices
       .filter((i) => i.status !== 'revised')
-      .reduce((sum, i) => sum + Number(i.remaining_balance), 0);
-  }, [profileInvoices]);
+      .reduce((sum, i) => sum + Number(i.current_charges || 0), 0);
+    const totalPaid = profilePayments
+      .filter((p) => p.status === 'completed')
+      .reduce((sum, p) => sum + Number(p.amount || 0), 0);
+    const outstanding = profileInvoices
+      .filter((i) => i.status !== 'revised')
+      .reduce((sum, i) => sum + Number(i.remaining_balance || 0), 0);
+    const breakfastTotal = activeEntries
+      .filter((e) => e.meal_timing === 'breakfast')
+      .reduce((sum, e) => sum + Number(e.total_amount || 0), 0);
+    const lunchTotal = activeEntries
+      .filter((e) => e.meal_timing === 'lunch')
+      .reduce((sum, e) => sum + Number(e.total_amount || 0), 0);
+    const dinnerTotal = activeEntries
+      .filter((e) => e.meal_timing === 'dinner')
+      .reduce((sum, e) => sum + Number(e.total_amount || 0), 0);
+
+    return {
+      totalAmount: totalBilled > 0 ? totalBilled : totalMealAmount,
+      totalMealAmount,
+      totalBilled,
+      totalPaid,
+      outstanding,
+      breakfastTotal,
+      lunchTotal,
+      dinnerTotal,
+      ordersCount: activeEntries.length,
+    };
+  }, [profileEntries, profileInvoices, profilePayments]);
 
   const filterMealEntries = (timing: MealTiming) =>
     profileEntries.filter((e) => e.meal_timing === timing);
@@ -217,7 +245,7 @@ export function CustomersPage() {
             type="text"
             value={search}
             onChange={(e) => setSearch(e.target.value)}
-            placeholder="Search by name, phone, or customer ID..."
+            placeholder="Search by name or phone..."
             className="w-full rounded-xl border border-ivory-200 bg-ivory-50 py-2 pl-10 pr-4 text-sm focus:border-forest focus:bg-white focus:outline-none"
           />
         </div>
@@ -256,9 +284,6 @@ export function CustomersPage() {
             >
               <div className="flex items-start justify-between gap-2">
                 <div className="min-w-0">
-                  <div className="font-mono text-[11px] font-semibold text-forest">
-                    {c.customer_code}
-                  </div>
                   <div className="truncate text-base font-bold text-ink">{c.full_name}</div>
                 </div>
                 <span
@@ -272,9 +297,13 @@ export function CustomersPage() {
                 </span>
               </div>
               <div className="mt-2 flex items-center justify-between text-xs text-ink-muted">
-                <a href={`tel:${c.phone}`} className="inline-flex items-center gap-1 font-medium text-forest">
-                  <Phone className="h-3.5 w-3.5" /> {c.phone}
-                </a>
+                {c.phone ? (
+                  <a href={`tel:${c.phone}`} className="inline-flex items-center gap-1 font-medium text-forest">
+                    <Phone className="h-3.5 w-3.5" /> {c.phone}
+                  </a>
+                ) : (
+                  <span className="text-ink-muted">No phone</span>
+                )}
                 <span>Joined {c.joining_date}</span>
               </div>
               <div className="mt-3 grid grid-cols-3 gap-2 border-t border-ivory-100 pt-3">
@@ -316,7 +345,6 @@ export function CustomersPage() {
           <table className="w-full text-left text-sm">
             <thead className="border-b border-ivory-200 bg-ivory-50 text-xs font-semibold uppercase text-ink-muted">
               <tr>
-                <th className="px-4 py-3.5">Customer ID</th>
                 <th className="px-4 py-3.5">Full Name</th>
                 <th className="px-4 py-3.5">Phone</th>
                 <th className="px-4 py-3.5">Joining Date</th>
@@ -327,24 +355,21 @@ export function CustomersPage() {
             <tbody className="divide-y divide-ivory-100">
               {loading ? (
                 <tr>
-                  <td colSpan={6} className="px-4 py-8 text-center text-ink-muted">
+                  <td colSpan={5} className="px-4 py-8 text-center text-ink-muted">
                     Loading customers...
                   </td>
                 </tr>
               ) : filtered.length === 0 ? (
                 <tr>
-                  <td colSpan={6} className="px-4 py-8 text-center text-ink-muted">
+                  <td colSpan={5} className="px-4 py-8 text-center text-ink-muted">
                     No customers found.
                   </td>
                 </tr>
               ) : (
                 filtered.map((c) => (
                   <tr key={c.id} className="hover:bg-ivory-50/70">
-                    <td className="px-4 py-3 font-mono text-xs font-semibold text-forest">
-                      {c.customer_code}
-                    </td>
                     <td className="px-4 py-3 font-medium text-ink">{c.full_name}</td>
-                    <td className="px-4 py-3 text-ink-muted">{c.phone}</td>
+                    <td className="px-4 py-3 text-ink-muted">{c.phone || '-'}</td>
                     <td className="px-4 py-3 text-ink-muted">{c.joining_date}</td>
                     <td className="px-4 py-3">
                       <span
@@ -400,7 +425,7 @@ export function CustomersPage() {
           <div className="my-auto max-h-[90dvh] w-full max-w-lg overflow-y-auto rounded-2xl bg-white p-6 shadow-elevated">
             <div className="flex items-center justify-between border-b border-ivory-200 pb-3">
               <h2 className="font-serif text-xl font-bold text-forest">
-                {editingCustomer ? `Edit ${editingCustomer.customer_code}` : 'Add New Customer'}
+                {editingCustomer ? `Edit ${editingCustomer.full_name}` : 'Add New Customer'}
               </h2>
               <button onClick={() => setModalOpen(false)} className="rounded-lg p-1 hover:bg-ivory">
                 <X className="h-5 w-5" />
@@ -425,11 +450,11 @@ export function CustomersPage() {
                   {errors.full_name && <p className="mt-1 text-xs text-status-error">{errors.full_name.message}</p>}
                 </div>
                 <div>
-                  <label className="mb-1 block text-xs font-medium text-ink">Phone Number *</label>
+                  <label className="mb-1 block text-xs font-medium text-ink">Phone Number</label>
                   <input
                     type="tel"
                     {...register('phone')}
-                    placeholder="e.g., 9876543210"
+                    placeholder="Optional"
                     className="w-full rounded-xl border border-ivory-200 bg-white px-3 py-2 text-sm focus:border-forest focus:outline-none"
                   />
                   {errors.phone && <p className="mt-1 text-xs text-status-error">{errors.phone.message}</p>}
@@ -443,7 +468,7 @@ export function CustomersPage() {
                   />
                 </div>
                 <div>
-                  <label className="mb-1 block text-xs font-medium text-ink">Joining Date *</label>
+                  <label className="mb-1 block text-xs font-medium text-ink">Joining Date</label>
                   <input
                     type="date"
                     {...register('joining_date')}
@@ -456,11 +481,11 @@ export function CustomersPage() {
               </div>
 
               <div>
-                <label className="mb-1 block text-xs font-medium text-ink">Address *</label>
+                <label className="mb-1 block text-xs font-medium text-ink">Address</label>
                 <textarea
                   rows={2}
                   {...register('address')}
-                  placeholder="Door no, street, area"
+                  placeholder="Optional (door no, street, area)"
                   className="w-full rounded-xl border border-ivory-200 bg-white px-3 py-2 text-sm focus:border-forest focus:outline-none"
                 />
                 {errors.address && <p className="mt-1 text-xs text-status-error">{errors.address.message}</p>}
@@ -513,9 +538,8 @@ export function CustomersPage() {
       {profileCustomer && (
         <div className="fixed inset-0 z-50 flex justify-end bg-black/50 backdrop-blur-sm">
           <div className="safe-bottom flex h-full w-full max-w-2xl flex-col bg-white shadow-elevated">
-            <div className="safe-top flex items-center justify-between border-b border-ivory-200 bg-forest px-6 py-4 text-white">
+            <div className="safe-top flex items-center justify-between border-b border-ivory-200 bg-forest px-6 py-4 text-white dark:border-[#272730] dark:bg-[#0D0D10]">
               <div>
-                <div className="font-mono text-xs text-gold">{profileCustomer.customer_code}</div>
                 <h2 className="font-serif text-xl font-bold">{profileCustomer.full_name}</h2>
               </div>
               <button onClick={() => setProfileCustomer(null)} className="rounded-lg p-1.5 hover:bg-white/10">
@@ -544,26 +568,75 @@ export function CustomersPage() {
                 <>
                   {profileTab === 'overview' && (
                     <div className="space-y-4">
-                      <div className="rounded-2xl border border-gold/40 bg-gold-50 p-4">
-                        <div className="text-xs font-medium text-ink-muted">Outstanding Balance</div>
-                        <div className="mt-1 text-2xl font-bold text-terracotta">
-                          {formatCurrency(profileBalance)}
+                      {/* Financial Summary Cards */}
+                      <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+                        <div className="rounded-2xl border border-ivory-200 bg-ivory-50 p-4">
+                          <div className="text-xs font-medium text-ink-muted">Total Amount</div>
+                          <div className="mt-1 text-xl font-bold text-forest">
+                            {formatCurrency(profileSummary.totalAmount)}
+                          </div>
+                          <div className="mt-0.5 text-[11px] text-ink-muted">
+                            {profileSummary.ordersCount} meal entries
+                          </div>
+                        </div>
+                        <div className="rounded-2xl border border-forest-100 bg-forest-50 p-4">
+                          <div className="text-xs font-medium text-ink-muted">Total Paid</div>
+                          <div className="mt-1 text-xl font-bold text-status-success">
+                            {formatCurrency(profileSummary.totalPaid)}
+                          </div>
+                          <div className="mt-0.5 text-[11px] text-ink-muted">
+                            {profilePayments.filter((p) => p.status === 'completed').length} payments
+                          </div>
+                        </div>
+                        <div className="rounded-2xl border border-gold/40 bg-gold-50 p-4">
+                          <div className="text-xs font-medium text-ink-muted">Outstanding Balance</div>
+                          <div className="mt-1 text-xl font-bold text-terracotta">
+                            {formatCurrency(profileSummary.outstanding)}
+                          </div>
+                          <div className="mt-0.5 text-[11px] text-ink-muted">
+                            {profileInvoices.filter((i) => i.status !== 'revised' && Number(i.remaining_balance) > 0).length} open bills
+                          </div>
                         </div>
                       </div>
+
+                      {/* Meal-wise Breakdown */}
+                      <div className="grid grid-cols-3 gap-2 rounded-2xl border border-ivory-200 bg-white p-3 text-center text-xs">
+                        <div>
+                          <div className="text-ink-muted">Breakfast</div>
+                          <div className="mt-0.5 font-bold text-ink">
+                            {formatCurrency(profileSummary.breakfastTotal)}
+                          </div>
+                        </div>
+                        <div className="border-x border-ivory-100">
+                          <div className="text-ink-muted">Lunch</div>
+                          <div className="mt-0.5 font-bold text-ink">
+                            {formatCurrency(profileSummary.lunchTotal)}
+                          </div>
+                        </div>
+                        <div>
+                          <div className="text-ink-muted">Dinner</div>
+                          <div className="mt-0.5 font-bold text-ink">
+                            {formatCurrency(profileSummary.dinnerTotal)}
+                          </div>
+                        </div>
+                      </div>
+
                       <div className="space-y-2 rounded-2xl border border-ivory-200 p-4 text-sm">
                         <div className="flex items-center gap-2">
                           <Phone className="h-4 w-4 text-forest" />
-                          <span>{profileCustomer.phone}</span>
+                          <span>{profileCustomer.phone || 'Not provided'}</span>
                           {profileCustomer.alternate_phone && (
                             <span className="text-ink-muted">/ {profileCustomer.alternate_phone}</span>
                           )}
                         </div>
                         <div className="flex items-start gap-2">
                           <MapPin className="mt-0.5 h-4 w-4 shrink-0 text-forest" />
-                          <span>{profileCustomer.address}</span>
+                          <span>{profileCustomer.address || 'Not provided'}</span>
                         </div>
                         <div className="text-xs text-ink-muted">
-                          Joined: {profileCustomer.joining_date} • Notes: {profileCustomer.notes || 'None'}
+                          Joined: {profileCustomer.joining_date} • Status:{' '}
+                          <span className="font-semibold capitalize text-ink">{profileCustomer.status}</span> • Notes:{' '}
+                          {profileCustomer.notes || 'None'}
                         </div>
                       </div>
                     </div>

@@ -158,9 +158,8 @@ export async function generateInvoicePDF(invoice: MonthlyInvoice, settings?: Bus
   doc.text(invoice.customers?.full_name || 'Customer', 14, 44);
   doc.setFontSize(9);
   doc.setTextColor(119, 119, 119);
-  doc.text(`Customer ID: ${invoice.customers?.customer_code || '-'}`, 14, 49);
-  doc.text(`Phone: ${invoice.customers?.phone || '-'}`, 14, 54);
-  doc.text(`Address: ${invoice.customers?.address || '-'}`, 14, 59);
+  doc.text(`Phone: ${invoice.customers?.phone || '-'}`, 14, 49);
+  doc.text(`Address: ${invoice.customers?.address || '-'}`, 14, 54);
 
   doc.setTextColor(41, 45, 41);
   doc.text(
@@ -235,7 +234,7 @@ export async function generatePaymentReceiptPDF(payment: Payment, settings?: Bus
     head: [['Field', 'Details']],
     body: [
       ['Receipt Number', payment.receipt_number],
-      ['Customer', `${payment.customers?.full_name || '-'} (${payment.customers?.customer_code || '-'})`],
+      ['Customer', payment.customers?.full_name || '-'],
       ['Payment Date', format(parseISO(payment.payment_date), 'dd MMM yyyy')],
       ['Amount Paid', pdfCurrency(payment.amount)],
       ['Payment Method', payment.payment_method.replace('_', ' ').toUpperCase()],

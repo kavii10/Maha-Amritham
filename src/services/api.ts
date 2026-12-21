@@ -62,25 +62,31 @@ export async function upsertCustomer(
   id?: string
 ): Promise<Customer> {
   const sb = requireSupabase();
+  // Store empty string when optional phone/address are omitted so legacy NOT NULL constraints also succeed
+  const sanitized = {
+    ...payload,
+    phone: payload.phone?.trim() || '',
+    address: payload.address?.trim() || '',
+  };
   if (id) {
     const { data, error } = await sb
       .from('customers')
-      .update(payload)
+      .update(sanitized)
       .eq('id', id)
       .select()
       .single();
     if (error) throw error;
-    await logAudit({ entityType: 'customer', entityId: id, action: 'update', newData: payload as Record<string, unknown> });
+    await logAudit({ entityType: 'customer', entityId: id, action: 'update', newData: sanitized as Record<string, unknown> });
     return data;
   } else {
     const { data: userData } = await sb.auth.getUser();
     const { data, error } = await sb
       .from('customers')
-      .insert({ ...payload, created_by: userData.user?.id ?? null })
+      .insert({ ...sanitized, created_by: userData.user?.id ?? null })
       .select()
       .single();
     if (error) throw error;
-    await logAudit({ entityType: 'customer', entityId: data.id, action: 'create', newData: payload as Record<string, unknown> });
+    await logAudit({ entityType: 'customer', entityId: data.id, action: 'create', newData: sanitized as Record<string, unknown> });
     return data;
   }
 }
@@ -522,25 +528,21 @@ export async function generateMonthlyInvoiceForCustomer(params: {
   customerId: string;
   year: number;
   month: number; // 1..12
-}): Promise<MonthlyInvoice> {
+}): Promise<{ invoice: MonthlyInvoice | null; mode: 'created' | 'updated' | 'skipped' }> {
   const sb = requireSupabase();
   const periodStart = `${params.year}-${String(params.month).padStart(2, '0')}-01`;
   const lastDay = new Date(params.year, params.month, 0).getDate();
   const periodEnd = `${params.year}-${String(params.month).padStart(2, '0')}-${String(lastDay).padStart(2, '0')}`;
 
-  // Check duplicate active invoice
+  // Check if an active invoice already exists for this customer & billing month
   const { data: existingInv } = await sb
     .from('monthly_invoices')
-    .select('id')
+    .select('id, payments_allocated, adjustments')
     .eq('customer_id', params.customerId)
     .eq('billing_year', params.year)
     .eq('billing_month', params.month)
     .neq('status', 'revised')
     .maybeSingle();
-
-  if (existingInv) {
-    throw new Error('An active invoice already exists for this customer and billing month.');
-  }
 
   // Fetch saved daily entries for this customer & period
   const { data: entries, error: entriesErr } = await sb
@@ -567,37 +569,72 @@ export async function generateMonthlyInvoiceForCustomer(params: {
 
   const previousBalance = Number(latestPriorInvoice?.remaining_balance || 0);
 
+  if (!existingInv && (entries ?? []).length === 0 && previousBalance <= 0) {
+    return { invoice: null, mode: 'skipped' };
+  }
+
+  const paidAllocated = Number(existingInv?.payments_allocated || 0);
+  const adjustments = Number(existingInv?.adjustments || 0);
+
   const summary = calculateMonthlyInvoiceSummary({
     entries: entries ?? [],
     previousBalance,
-    paymentsAllocated: 0,
+    paymentsAllocated: paidAllocated,
+    adjustments,
   });
 
-  const { data: userData } = await sb.auth.getUser();
-  const { data: invoice, error: invErr } = await sb
-    .from('monthly_invoices')
-    .insert({
-      customer_id: params.customerId,
-      billing_year: params.year,
-      billing_month: params.month,
-      period_start: periodStart,
-      period_end: periodEnd,
-      breakfast_total: summary.breakfastTotal,
-      lunch_total: summary.lunchTotal,
-      dinner_total: summary.dinnerTotal,
-      special_total: 0,
-      current_charges: summary.currentCharges,
-      previous_balance: summary.previousBalance,
-      adjustments: 0,
-      payments_allocated: 0,
-      remaining_balance: summary.remainingBalance,
-      status: summary.remainingBalance <= 0 ? 'paid' : 'finalized',
-      generated_by: userData.user?.id ?? null,
-    })
-    .select('*, customers(*)')
-    .single();
+  const nextStatus =
+    summary.remainingBalance <= 0
+      ? 'paid'
+      : paidAllocated > 0
+      ? 'partially_paid'
+      : 'finalized';
 
-  if (invErr) throw invErr;
+  let invoice: MonthlyInvoice;
+  if (existingInv) {
+    const { data: updatedInv, error: updErr } = await sb
+      .from('monthly_invoices')
+      .update({
+        breakfast_total: summary.breakfastTotal,
+        lunch_total: summary.lunchTotal,
+        dinner_total: summary.dinnerTotal,
+        current_charges: summary.currentCharges,
+        previous_balance: summary.previousBalance,
+        remaining_balance: summary.remainingBalance,
+        status: nextStatus,
+      })
+      .eq('id', existingInv.id)
+      .select('*, customers(*)')
+      .single();
+    if (updErr) throw updErr;
+    invoice = updatedInv;
+  } else {
+    const { data: userData } = await sb.auth.getUser();
+    const { data: createdInv, error: invErr } = await sb
+      .from('monthly_invoices')
+      .insert({
+        customer_id: params.customerId,
+        billing_year: params.year,
+        billing_month: params.month,
+        period_start: periodStart,
+        period_end: periodEnd,
+        breakfast_total: summary.breakfastTotal,
+        lunch_total: summary.lunchTotal,
+        dinner_total: summary.dinnerTotal,
+        special_total: 0,
+        current_charges: summary.currentCharges,
+        previous_balance: summary.previousBalance,
+        adjustments: 0,
+        payments_allocated: 0,
+        remaining_balance: summary.remainingBalance,
+        status: nextStatus,
+        generated_by: userData.user?.id ?? null,
+      })
+      .select('*, customers(*)')
+      .single();
+    if (invErr) throw invErr;
+    invoice = createdInv;
+  }
 
   // Aggregate items by food_item_id + unit_price_snapshot + meal_timing
   const itemMap = new Map<
@@ -630,6 +667,10 @@ export async function generateMonthlyInvoiceForCustomer(params: {
     ...it,
   }));
 
+  if (existingInv) {
+    await sb.from('invoice_items').delete().eq('invoice_id', invoice.id);
+  }
+
   if (invoiceItems.length > 0) {
     const { error: itemsErr } = await sb.from('invoice_items').insert(invoiceItems);
     if (itemsErr) throw itemsErr;
@@ -638,11 +679,14 @@ export async function generateMonthlyInvoiceForCustomer(params: {
   await logAudit({
     entityType: 'monthly_invoice',
     entityId: invoice.id,
-    action: 'generate',
+    action: existingInv ? 'recalculate' : 'generate',
     newData: { invoice_number: invoice.invoice_number, current_charges: summary.currentCharges },
   });
 
-  return { ...invoice, invoice_items: invoiceItems as MonthlyInvoice['invoice_items'] };
+  return {
+    invoice: { ...invoice, invoice_items: invoiceItems as MonthlyInvoice['invoice_items'] },
+    mode: existingInv ? 'updated' : 'created',
+  };
 }
 
 // ---------------- PAYMENTS ----------------
