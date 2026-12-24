@@ -1,6 +1,6 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useBlocker } from 'react-router-dom';
-import { addDays, format, parseISO, subDays } from 'date-fns';
+import { addDays, format, getDay, parseISO, subDays } from 'date-fns';
 import { toast } from 'sonner';
 import {
   ChevronLeft,
@@ -15,16 +15,22 @@ import {
   AlertTriangle,
   Minus,
   Plus,
+  SlidersHorizontal,
+  Ban,
+  RotateCcw,
+  X,
 } from 'lucide-react';
 import { useAuth } from '@/contexts/AuthContext';
 import {
   fetchCustomerHolidays,
   fetchCustomers,
   fetchDailyEntriesForDate,
+  fetchDailyMenuOverridesByDate,
   fetchFoodItems,
   fetchHolidays,
   fetchMealSessionsByDate,
   saveBulkMealEntries,
+  saveDailyMenuOverride,
   updateMealSessionStatus,
 } from '@/services/api';
 import {
@@ -36,6 +42,8 @@ import type {
   Customer,
   CustomerHoliday,
   DailyEntry,
+  DailyMenuOverride,
+  DayOfWeek,
   FoodItem,
   Holiday,
   MealSession,
@@ -43,6 +51,23 @@ import type {
   MealTiming,
 } from '@/types/database';
 import { ConfirmDialog } from '@/components/ui/ConfirmDialog';
+
+const ALL_DAYS: DayOfWeek[] = ['mon', 'tue', 'wed', 'thu', 'fri', 'sat', 'sun'];
+const DAY_INDEX_TO_SLUG: DayOfWeek[] = ['sun', 'mon', 'tue', 'wed', 'thu', 'fri', 'sat'];
+const DAY_LABELS: Record<DayOfWeek, string> = {
+  mon: 'Monday',
+  tue: 'Tuesday',
+  wed: 'Wednesday',
+  thu: 'Thursday',
+  fri: 'Friday',
+  sat: 'Saturday',
+  sun: 'Sunday',
+};
+
+function getDaySlug(dateStr: string): DayOfWeek {
+  const idx = getDay(parseISO(dateStr));
+  return DAY_INDEX_TO_SLUG[idx] ?? 'mon';
+}
 
 export function DailyMealEntryPage() {
   const { isConfigured } = useAuth();
@@ -55,11 +80,17 @@ export function DailyMealEntryPage() {
   const [entries, setEntries] = useState<DailyEntry[]>([]);
   const [holidays, setHolidays] = useState<Holiday[]>([]);
   const [customerHolidays, setCustomerHolidays] = useState<CustomerHoliday[]>([]);
+  const [menuOverrides, setMenuOverrides] = useState<DailyMenuOverride[]>([]);
 
   // Card state: quantities[customerId][foodItemId] = number
   const [quantities, setQuantities] = useState<Record<string, Record<string, number>>>({});
   const [priceSnapshots, setPriceSnapshots] = useState<Record<string, Record<string, number>>>({});
+  const [cancelledCustomers, setCancelledCustomers] = useState<Set<string>>(new Set());
   const [hasUnsavedDraft, setHasUnsavedDraft] = useState(false);
+  const [isPrefilled, setIsPrefilled] = useState(false);
+  const lastInitializedKeyRef = useRef<string>('');
+  const hasUnsavedDraftRef = useRef(false);
+  hasUnsavedDraftRef.current = hasUnsavedDraft;
 
   // Filters & Selection
   const [search, setSearch] = useState('');
@@ -67,6 +98,12 @@ export function DailyMealEntryPage() {
   const [selectedCustomers, setSelectedCustomers] = useState<Set<string>>(new Set());
   const [bulkFoodId, setBulkFoodId] = useState('');
   const [bulkQty, setBulkQty] = useState(1);
+  const [showAllDishes, setShowAllDishes] = useState(false);
+
+  // Adjust Today's Dishes Modal
+  const [adjustModalOpen, setAdjustModalOpen] = useState(false);
+  const [overrideFoodIds, setOverrideFoodIds] = useState<string[]>([]);
+  const [savingOverride, setSavingOverride] = useState(false);
 
   // Modals & Unsaved Navigation Guard
   const [saving, setSaving] = useState(false);
@@ -98,13 +135,14 @@ export function DailyMealEntryPage() {
   const loadData = useCallback(async () => {
     if (!isConfigured) return;
     try {
-      const [custs, foods, sess, dayEntries, hols, custHols] = await Promise.all([
+      const [custs, foods, sess, dayEntries, hols, custHols, overrides] = await Promise.all([
         fetchCustomers(),
         fetchFoodItems(),
         fetchMealSessionsByDate(selectedDate),
         fetchDailyEntriesForDate(selectedDate),
         fetchHolidays(selectedDate, selectedDate),
         fetchCustomerHolidays(),
+        fetchDailyMenuOverridesByDate(selectedDate),
       ]);
       setCustomers(custs.filter((c) => c.status === 'active'));
       setFoodItems(foods);
@@ -112,6 +150,7 @@ export function DailyMealEntryPage() {
       setEntries(dayEntries);
       setHolidays(hols.filter((h) => h.status === 'active'));
       setCustomerHolidays(custHols.filter((ch) => ch.status === 'active'));
+      setMenuOverrides(overrides);
     } catch (err) {
       toast.error(err instanceof Error ? err.message : 'Failed to load daily meal data');
     }
@@ -121,41 +160,7 @@ export function DailyMealEntryPage() {
     loadData();
   }, [loadData]);
 
-  // Foods for active meal timing
-  const activeFoods = useMemo(() => {
-    return foodItems.filter(
-      (f) => f.is_available && (f.meal_timings || []).includes(mealTiming)
-    );
-  }, [foodItems, mealTiming]);
-
-  useEffect(() => {
-    if (activeFoods.length > 0 && !activeFoods.some((f) => f.id === bulkFoodId)) {
-      setBulkFoodId(activeFoods[0].id);
-    }
-  }, [activeFoods, bulkFoodId]);
-
-  // Populate quantities when entries or mealTiming changes
-  useEffect(() => {
-    const nextQty: Record<string, Record<string, number>> = {};
-    const nextPrices: Record<string, Record<string, number>> = {};
-
-    const timingEntries = entries.filter(
-      (e) => e.meal_timing === mealTiming && e.status !== 'cancelled'
-    );
-
-    for (const entry of timingEntries) {
-      nextQty[entry.customer_id] = {};
-      nextPrices[entry.customer_id] = {};
-      for (const item of entry.daily_entry_items || []) {
-        nextQty[entry.customer_id][item.food_item_id] = Number(item.quantity);
-        nextPrices[entry.customer_id][item.food_item_id] = Number(item.unit_price_snapshot);
-      }
-    }
-    setQuantities(nextQty);
-    setPriceSnapshots(nextPrices);
-    setHasUnsavedDraft(false);
-    setSelectedCustomers(new Set());
-  }, [entries, mealTiming]);
+  const daySlug = useMemo(() => getDaySlug(selectedDate), [selectedDate]);
 
   const currentSession = useMemo(
     () => sessions.find((s) => s.meal_timing === mealTiming),
@@ -182,6 +187,101 @@ export function DailyMealEntryPage() {
     }
     return set;
   }, [customerHolidays, selectedDate, mealTiming]);
+
+  const currentOverride = useMemo(
+    () => menuOverrides.find((o) => o.meal_timing === mealTiming),
+    [menuOverrides, mealTiming]
+  );
+
+  // All dishes configured for this meal timing (regardless of day)
+  const timingFoods = useMemo(
+    () => foodItems.filter((f) => f.is_available && (f.meal_timings || []).includes(mealTiming)),
+    [foodItems, mealTiming]
+  );
+
+  // Scheduled dishes for this specific date + meal timing (override takes precedence over weekly Mon-Sun schedule)
+  const scheduledFoods = useMemo(() => {
+    if (currentOverride) {
+      const idSet = new Set(currentOverride.food_item_ids || []);
+      return foodItems.filter((f) => f.is_available && idSet.has(f.id));
+    }
+    return timingFoods.filter((f) => {
+      const days = f.scheduled_days?.length ? f.scheduled_days : ALL_DAYS;
+      return days.includes(daySlug);
+    });
+  }, [currentOverride, foodItems, timingFoods, daySlug]);
+
+  // Dishes displayed on customer cards
+  const activeFoods = useMemo(() => {
+    if (showAllDishes) return timingFoods;
+    const savedFoodIds = new Set<string>();
+    for (const row of Object.values(quantities)) {
+      for (const [fid, qty] of Object.entries(row)) {
+        if (qty > 0) savedFoodIds.add(fid);
+      }
+    }
+    const scheduledIds = new Set(scheduledFoods.map((f) => f.id));
+    return foodItems.filter(
+      (f) => scheduledIds.has(f.id) || (savedFoodIds.has(f.id) && f.is_available)
+    );
+  }, [showAllDishes, timingFoods, scheduledFoods, foodItems, quantities]);
+
+  useEffect(() => {
+    if (activeFoods.length > 0 && !activeFoods.some((f) => f.id === bulkFoodId)) {
+      setBulkFoodId(activeFoods[0].id);
+    }
+  }, [activeFoods, bulkFoodId]);
+
+  // Populate quantities from saved entries, OR auto-prefill from today's scheduled dishes when not yet saved
+  useEffect(() => {
+    const initKey = `${selectedDate}__${mealTiming}__${sessionStatus}__${entries.length}__${customers.length}`;
+    // Never overwrite user's unsaved edits (e.g. after Adjust Today's Dishes)
+    if (hasUnsavedDraftRef.current && lastInitializedKeyRef.current === initKey) {
+      return;
+    }
+
+    const nextQty: Record<string, Record<string, number>> = {};
+    const nextPrices: Record<string, Record<string, number>> = {};
+
+    const timingEntries = entries.filter(
+      (e) => e.meal_timing === mealTiming && e.status !== 'cancelled'
+    );
+
+    if (timingEntries.length > 0) {
+      for (const entry of timingEntries) {
+        nextQty[entry.customer_id] = {};
+        nextPrices[entry.customer_id] = {};
+        for (const item of entry.daily_entry_items || []) {
+          nextQty[entry.customer_id][item.food_item_id] = Number(item.quantity);
+          nextPrices[entry.customer_id][item.food_item_id] = Number(item.unit_price_snapshot);
+        }
+      }
+      setIsPrefilled(false);
+    } else if (
+      sessionStatus === 'not_started' &&
+      !isBusinessHoliday &&
+      scheduledFoods.length > 0 &&
+      customers.length > 0
+    ) {
+      for (const c of customers) {
+        if (customerHolidayMap.has(c.id)) continue;
+        nextQty[c.id] = {};
+        for (const food of scheduledFoods) {
+          nextQty[c.id][food.id] = 1;
+        }
+      }
+      setIsPrefilled(true);
+    } else {
+      setIsPrefilled(false);
+    }
+
+    lastInitializedKeyRef.current = initKey;
+    setQuantities(nextQty);
+    setPriceSnapshots(nextPrices);
+    setCancelledCustomers(new Set());
+    setHasUnsavedDraft(false);
+    setSelectedCustomers(new Set());
+  }, [selectedDate, entries, mealTiming, sessionStatus, isBusinessHoliday, scheduledFoods, customers, customerHolidayMap]);
 
   const matrixTotals = useMemo(
     () =>
@@ -213,7 +313,14 @@ export function DailyMealEntryPage() {
   }, [customers, search, entryFilter, matrixTotals.customerTotals]);
 
   const setCellQuantity = (customerId: string, foodId: string, value: number) => {
-    if (isClosed || isBusinessHoliday || customerHolidayMap.has(customerId)) return;
+    if (
+      isClosed ||
+      isBusinessHoliday ||
+      customerHolidayMap.has(customerId) ||
+      cancelledCustomers.has(customerId)
+    ) {
+      return;
+    }
     const safeVal = Math.max(0, Number.isFinite(value) ? value : 0);
     setQuantities((prev) => ({
       ...prev,
@@ -225,8 +332,102 @@ export function DailyMealEntryPage() {
     setHasUnsavedDraft(true);
   };
 
+  const handleToggleCancelCustomer = (customerId: string) => {
+    if (isClosed || isBusinessHoliday || customerHolidayMap.has(customerId)) return;
+    if (cancelledCustomers.has(customerId)) {
+      // Restore with 1 of each scheduled dish
+      setCancelledCustomers((prev) => {
+        const next = new Set(prev);
+        next.delete(customerId);
+        return next;
+      });
+      setQuantities((prev) => {
+        const restoredRow: Record<string, number> = { ...(prev[customerId] || {}) };
+        for (const f of scheduledFoods) {
+          restoredRow[f.id] = 1;
+        }
+        return { ...prev, [customerId]: restoredRow };
+      });
+    } else {
+      // Cancel for today (zero out all quantities for this meal timing)
+      setCancelledCustomers((prev) => new Set(prev).add(customerId));
+      setQuantities((prev) => ({ ...prev, [customerId]: {} }));
+    }
+    setHasUnsavedDraft(true);
+  };
+
+  const openAdjustDishesModal = () => {
+    setOverrideFoodIds(scheduledFoods.map((f) => f.id));
+    setAdjustModalOpen(true);
+  };
+
+  const toggleOverrideFood = (foodId: string) => {
+    setOverrideFoodIds((prev) =>
+      prev.includes(foodId) ? prev.filter((id) => id !== foodId) : [...prev, foodId]
+    );
+  };
+
+  const handleSaveOverrideDishes = async () => {
+    setSavingOverride(true);
+    try {
+      await saveDailyMenuOverride({
+        overrideDate: selectedDate,
+        mealTiming,
+        foodItemIds: overrideFoodIds,
+      });
+
+      const selectedSet = new Set(overrideFoodIds);
+      setMenuOverrides((prev) => {
+        const without = prev.filter((o) => o.meal_timing !== mealTiming);
+        return [
+          ...without,
+          {
+            id: currentOverride?.id || 'local',
+            override_date: selectedDate,
+            meal_timing: mealTiming,
+            food_item_ids: overrideFoodIds,
+            created_at: new Date().toISOString(),
+            updated_at: new Date().toISOString(),
+          },
+        ];
+      });
+
+      // Update customer quantities for the newly adjusted dishes
+      setQuantities((prev) => {
+        const next: Record<string, Record<string, number>> = {};
+        for (const c of customers) {
+          if (customerHolidayMap.has(c.id) || cancelledCustomers.has(c.id)) {
+            next[c.id] = {};
+            continue;
+          }
+          const existingRow = prev[c.id] || {};
+          const updatedRow: Record<string, number> = {};
+          for (const fid of overrideFoodIds) {
+            updatedRow[fid] = existingRow[fid] !== undefined ? existingRow[fid] : 1;
+          }
+          // Preserve any extra non-zero saved item if user had it
+          for (const [fid, qty] of Object.entries(existingRow)) {
+            if (selectedSet.has(fid)) updatedRow[fid] = qty;
+          }
+          next[c.id] = updatedRow;
+        }
+        return next;
+      });
+
+      setHasUnsavedDraft(true);
+      setAdjustModalOpen(false);
+      toast.success(`Updated ${mealTiming} dishes for ${selectedDate} only. Click "Save Entries" to save.`);
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : 'Failed to update today’s dishes');
+    } finally {
+      setSavingOverride(false);
+    }
+  };
+
   const toggleSelectAll = () => {
-    const eligible = filteredCustomers.filter((c) => !customerHolidayMap.has(c.id));
+    const eligible = filteredCustomers.filter(
+      (c) => !customerHolidayMap.has(c.id) && !cancelledCustomers.has(c.id)
+    );
     if (selectedCustomers.size === eligible.length && eligible.length > 0) {
       setSelectedCustomers(new Set());
     } else {
@@ -252,7 +453,7 @@ export function DailyMealEntryPage() {
     setQuantities((prev) => {
       const next = { ...prev };
       for (const cid of selectedCustomers) {
-        if (customerHolidayMap.has(cid)) continue;
+        if (customerHolidayMap.has(cid) || cancelledCustomers.has(cid)) continue;
         next[cid] = { ...(next[cid] || {}), [bulkFoodId]: Math.max(0, bulkQty) };
       }
       return next;
@@ -273,7 +474,7 @@ export function DailyMealEntryPage() {
       }
       const draftQty: Record<string, Record<string, number>> = { ...quantities };
       for (const entry of validPrev) {
-        if (customerHolidayMap.has(entry.customer_id)) continue;
+        if (customerHolidayMap.has(entry.customer_id) || cancelledCustomers.has(entry.customer_id)) continue;
         draftQty[entry.customer_id] = {};
         for (const item of entry.daily_entry_items || []) {
           draftQty[entry.customer_id][item.food_item_id] = Number(item.quantity);
@@ -296,7 +497,7 @@ export function DailyMealEntryPage() {
     setQuantities((prev) => {
       const next = { ...prev };
       for (const cid of selectedCustomers) {
-        if (!customerHolidayMap.has(cid)) {
+        if (!customerHolidayMap.has(cid) && !cancelledCustomers.has(cid)) {
           next[cid] = { ...sourceRow };
         }
       }
@@ -331,6 +532,9 @@ export function DailyMealEntryPage() {
       const payloadEntries = customers
         .filter((c) => !customerHolidayMap.has(c.id))
         .map((c) => {
+          if (cancelledCustomers.has(c.id)) {
+            return { customer_id: c.id, items: [] };
+          }
           const row = quantities[c.id] || {};
           const items = activeFoods
             .map((f) => ({
@@ -352,6 +556,7 @@ export function DailyMealEntryPage() {
 
       toast.success(`Saved ${mealTiming} entries for ${selectedDate}`);
       setHasUnsavedDraft(false);
+      setIsPrefilled(false);
       await loadData();
     } catch (err) {
       toast.error(err instanceof Error ? err.message : 'Failed to save meal entries');
@@ -377,7 +582,9 @@ export function DailyMealEntryPage() {
         <div>
           <h1 className="font-serif text-2xl font-bold text-forest">Daily Meal Entry</h1>
           <div className="mt-1 flex flex-wrap items-center gap-2 text-xs text-ink-muted">
-            <span>Active Customers: <strong className="text-ink">{customers.length}</strong></span>
+            <span className="font-semibold text-forest">{DAY_LABELS[daySlug]}</span>
+            <span>•</span>
+            <span>Active: <strong className="text-ink">{customers.length}</strong></span>
             <span>•</span>
             <span>Entered: <strong className="text-forest">{matrixTotals.customersWithEntries}</strong></span>
             <span>•</span>
@@ -387,6 +594,8 @@ export function DailyMealEntryPage() {
                 className={`rounded-full px-2 py-0.5 text-[11px] font-semibold uppercase ${
                   hasUnsavedDraft
                     ? 'bg-terracotta-50 text-terracotta'
+                    : isPrefilled
+                    ? 'bg-gold-100 text-terracotta'
                     : sessionStatus === 'closed'
                     ? 'bg-forest text-white'
                     : sessionStatus === 'saved'
@@ -394,7 +603,11 @@ export function DailyMealEntryPage() {
                     : 'bg-ivory-200 text-ink-muted'
                 }`}
               >
-                {hasUnsavedDraft ? 'Unsaved Changes' : sessionStatus.replace('_', ' ')}
+                {hasUnsavedDraft
+                  ? 'Unsaved Changes'
+                  : isPrefilled
+                  ? 'Pre-filled (Not Saved)'
+                  : sessionStatus.replace('_', ' ')}
               </span>
             </span>
           </div>
@@ -467,7 +680,7 @@ export function DailyMealEntryPage() {
         </div>
       )}
 
-      {/* Meal Timing Tabs & Revenue */}
+      {/* Meal Timing Tabs, Adjust Today's Dishes & Revenue */}
       <div className="flex flex-col gap-3 sm:flex-row sm:flex-wrap sm:items-center sm:justify-between">
         <div className="grid grid-cols-3 rounded-2xl border border-ivory-200 bg-white p-1 shadow-card sm:flex">
           {(['breakfast', 'lunch', 'dinner'] as MealTiming[]).map((t) => {
@@ -494,6 +707,16 @@ export function DailyMealEntryPage() {
         </div>
 
         <div className="flex flex-wrap items-center justify-between gap-2 sm:justify-end">
+          {!isClosed && !isBusinessHoliday && (
+            <button
+              type="button"
+              onClick={openAdjustDishesModal}
+              className="inline-flex items-center gap-1.5 rounded-xl border border-forest/30 bg-forest-50 px-3 py-2 text-xs font-semibold text-forest hover:bg-forest-100"
+            >
+              <SlidersHorizontal className="h-3.5 w-3.5" />
+              Adjust Today&apos;s Dishes ({scheduledFoods.length})
+            </button>
+          )}
           <div className="rounded-xl border border-ivory-200 bg-white px-3 py-2 text-xs shadow-card sm:px-4 sm:text-sm">
             <span className="text-ink-muted">Revenue: </span>
             <strong className="text-forest">{formatCurrency(matrixTotals.totalRevenue)}</strong>
@@ -554,6 +777,17 @@ export function DailyMealEntryPage() {
                 {f.label}
               </button>
             ))}
+            <button
+              type="button"
+              onClick={() => setShowAllDishes((v) => !v)}
+              className={`rounded-xl px-3 py-1.5 text-xs font-medium ${
+                showAllDishes
+                  ? 'bg-gold text-forest-800'
+                  : 'border border-ivory-200 bg-ivory-50 text-ink-muted'
+              }`}
+            >
+              {showAllDishes ? 'Showing All Dishes' : "Today's Dishes Only"}
+            </button>
           </div>
         </div>
 
@@ -621,8 +855,9 @@ export function DailyMealEntryPage() {
         ) : (
           filteredCustomers.map((c) => {
             const onHoliday = customerHolidayMap.has(c.id);
+            const isCancelledToday = cancelledCustomers.has(c.id);
             const rowTotal = matrixTotals.customerTotals[c.id] || 0;
-            const rowDisabled = isClosed || isBusinessHoliday || onHoliday;
+            const rowDisabled = isClosed || isBusinessHoliday || onHoliday || isCancelledToday;
 
             return (
               <div
@@ -630,6 +865,8 @@ export function DailyMealEntryPage() {
                 className={`rounded-2xl border p-4 shadow-card ${
                   onHoliday
                     ? 'border-purple-200 bg-purple-50/60'
+                    : isCancelledToday
+                    ? 'border-terracotta/30 bg-terracotta-50/40 opacity-80'
                     : rowTotal === 0
                     ? 'border-gold/50 bg-gold-50/20'
                     : 'border-ivory-200 bg-white'
@@ -646,25 +883,54 @@ export function DailyMealEntryPage() {
                     />
                     <div className="min-w-0">
                       <div className="truncate text-sm font-bold text-ink">{c.full_name}</div>
-                      {onHoliday && (
-                        <div className="mt-0.5">
+                      <div className="mt-0.5 flex flex-wrap gap-1.5">
+                        {onHoliday && (
                           <span className="rounded bg-purple-100 px-1.5 py-0.5 text-[10px] font-semibold text-purple-700">
                             INDIVIDUAL HOLIDAY
                           </span>
-                        </div>
-                      )}
+                        )}
+                        {isCancelledToday && (
+                          <span className="rounded bg-terracotta-50 px-1.5 py-0.5 text-[10px] font-semibold text-status-error">
+                            CANCELLED TODAY
+                          </span>
+                        )}
+                      </div>
                     </div>
                   </label>
-                  <div className="shrink-0 text-right">
-                    <div className="text-[10px] uppercase text-ink-muted">Total</div>
-                    <div className="text-base font-bold text-forest">{formatCurrency(rowTotal)}</div>
+                  <div className="flex shrink-0 items-center gap-2">
+                    {!isClosed && !isBusinessHoliday && !onHoliday && (
+                      <button
+                        type="button"
+                        onClick={() => handleToggleCancelCustomer(c.id)}
+                        className={`inline-flex items-center gap-1 rounded-xl px-2.5 py-1.5 text-[11px] font-semibold ${
+                          isCancelledToday
+                            ? 'bg-forest-50 text-forest hover:bg-forest-100'
+                            : 'bg-terracotta-50 text-status-error hover:bg-terracotta-50/80'
+                        }`}
+                      >
+                        {isCancelledToday ? (
+                          <>
+                            <RotateCcw className="h-3 w-3" /> Restore
+                          </>
+                        ) : (
+                          <>
+                            <Ban className="h-3 w-3" /> Cancel Today
+                          </>
+                        )}
+                      </button>
+                    )}
+                    <div className="text-right">
+                      <div className="text-[10px] uppercase text-ink-muted">Total</div>
+                      <div className="text-base font-bold text-forest">{formatCurrency(rowTotal)}</div>
+                    </div>
                   </div>
                 </div>
 
                 <div className="mt-3 space-y-2">
                   {activeFoods.length === 0 ? (
                     <p className="text-xs text-ink-muted">
-                      No food items configured for {mealTiming}.
+                      No dishes scheduled for {DAY_LABELS[daySlug]} {mealTiming}. Tap{' '}
+                      <strong>Adjust Today&apos;s Dishes</strong> to add dishes.
                     </p>
                   ) : (
                     activeFoods.map((food) => {
@@ -740,6 +1006,82 @@ export function DailyMealEntryPage() {
           >
             <Save className="h-4 w-4" /> {saving ? 'Saving...' : 'Save Entries'}
           </button>
+        </div>
+      )}
+
+      {/* Adjust Today's Dishes Modal (Single-Day Override) */}
+      {adjustModalOpen && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center overflow-y-auto bg-black/50 p-4 backdrop-blur-sm">
+          <div className="my-auto max-h-[90dvh] w-full max-w-md overflow-y-auto rounded-2xl bg-white p-6 shadow-elevated">
+            <div className="flex items-center justify-between border-b border-ivory-200 pb-3">
+              <div>
+                <h2 className="font-serif text-lg font-bold text-forest">
+                  Adjust {mealTiming} Dishes
+                </h2>
+                <p className="text-xs text-ink-muted">
+                  Applies only to {selectedDate} ({DAY_LABELS[daySlug]}). Weekly schedule stays unchanged.
+                </p>
+              </div>
+              <button onClick={() => setAdjustModalOpen(false)} className="rounded-lg p-1 hover:bg-ivory">
+                <X className="h-5 w-5" />
+              </button>
+            </div>
+
+            <div className="mt-4 space-y-2">
+              {timingFoods.length === 0 ? (
+                <p className="text-sm text-ink-muted">
+                  No available dishes configured for {mealTiming}. Add dishes in Food Menu & Pricing.
+                </p>
+              ) : (
+                timingFoods.map((food) => {
+                  const checked = overrideFoodIds.includes(food.id);
+                  return (
+                    <label
+                      key={food.id}
+                      className={`flex cursor-pointer items-center justify-between rounded-xl border p-3 ${
+                        checked
+                          ? 'border-forest/40 bg-forest-50'
+                          : 'border-ivory-200 bg-ivory-50'
+                      }`}
+                    >
+                      <div className="flex items-center gap-3">
+                        <input
+                          type="checkbox"
+                          checked={checked}
+                          onChange={() => toggleOverrideFood(food.id)}
+                          className="h-4 w-4 accent-forest"
+                        />
+                        <div>
+                          <div className="text-sm font-semibold text-ink">{food.name}</div>
+                          <div className="text-xs text-ink-muted">
+                            {formatCurrency(food.price)} / {food.unit}
+                          </div>
+                        </div>
+                      </div>
+                    </label>
+                  );
+                })
+              )}
+            </div>
+
+            <div className="mt-5 flex justify-end gap-3">
+              <button
+                type="button"
+                onClick={() => setAdjustModalOpen(false)}
+                className="rounded-xl border border-ivory-200 px-4 py-2 text-sm font-medium"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                disabled={savingOverride}
+                onClick={handleSaveOverrideDishes}
+                className="rounded-xl bg-forest px-5 py-2 text-sm font-semibold text-white hover:bg-forest-700 disabled:opacity-50"
+              >
+                {savingOverride ? 'Updating...' : 'Apply for Today'}
+              </button>
+            </div>
+          </div>
         </div>
       )}
 

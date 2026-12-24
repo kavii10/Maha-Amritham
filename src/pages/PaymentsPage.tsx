@@ -28,7 +28,6 @@ export function PaymentsPage() {
   const [amount, setAmount] = useState('');
   const [method, setMethod] = useState<PaymentMethod>('upi');
   const [txRef, setTxRef] = useState('');
-  const [isAdvance, setIsAdvance] = useState(false);
   const [notes, setNotes] = useState('');
   const [submitting, setSubmitting] = useState(false);
 
@@ -75,7 +74,7 @@ export function PaymentsPage() {
       return;
     }
     const numericAmount = Number(amount);
-    const check = validatePaymentAmount(numericAmount, customerOutstanding, isAdvance);
+    const check = validatePaymentAmount(numericAmount, Math.max(0, customerOutstanding), true);
     if (!check.valid) {
       toast.error(check.error);
       return;
@@ -90,11 +89,15 @@ export function PaymentsPage() {
         payment_method: method,
         transaction_ref: txRef || undefined,
         idempotency_key: idempotencyKey,
-        is_advance: isAdvance,
+        is_advance: numericAmount > Math.max(0, customerOutstanding),
         invoice_id: invoiceId || customerOpenInvoices[0]?.id,
         notes: notes || undefined,
       });
-      toast.success('Payment recorded and allocated.');
+      toast.success(
+        numericAmount > Math.max(0, customerOutstanding)
+          ? 'Payment recorded (previous dues settled first, excess saved as advance).'
+          : 'Payment recorded and allocated.'
+      );
       setModalOpen(false);
       setAmount('');
       setTxRef('');
@@ -386,16 +389,6 @@ export function PaymentsPage() {
                   />
                 </div>
               </div>
-
-              <label className="flex items-center gap-2 text-xs">
-                <input
-                  type="checkbox"
-                  checked={isAdvance}
-                  onChange={(e) => setIsAdvance(e.target.checked)}
-                  className="h-4 w-4 accent-forest"
-                />
-                <span>Record as Advance Payment (allows exceeding current balance)</span>
-              </label>
 
               <div>
                 <label className="mb-1 block text-xs font-medium">Notes</label>

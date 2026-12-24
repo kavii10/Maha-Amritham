@@ -4,28 +4,38 @@
 
 @layer base {
   html {
-    background-color: #F8F3E9;
-    color: #292D29;
+    background-color: #F6F0E4;
+    color: #232723;
     font-family: 'Inter', system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
     -webkit-tap-highlight-color: transparent;
   }
 
   html.dark {
-    background-color: #09090B;
-    color: #F4F4F5;
+    background-color: #070709;
+    color: #F4F4F6;
     color-scheme: dark;
   }
 
   body {
-    background-color: #F8F3E9;
-    color: #292D29;
+    background-color: #F6F0E4;
+    background-image:
+      radial-gradient(at 10% 10%, rgba(23, 77, 56, 0.08) 0px, transparent 48%),
+      radial-gradient(at 90% 15%, rgba(213, 163, 77, 0.14) 0px, transparent 42%),
+      radial-gradient(at 50% 95%, rgba(23, 77, 56, 0.06) 0px, transparent 50%);
+    background-attachment: fixed;
+    color: #232723;
     margin: 0;
     overflow-x: clip;
   }
 
   html.dark body {
-    background-color: #09090B;
-    color: #F4F4F5;
+    background-color: #070709;
+    background-image:
+      radial-gradient(at 12% 12%, rgba(52, 211, 153, 0.08) 0px, transparent 45%),
+      radial-gradient(at 88% 14%, rgba(251, 191, 36, 0.06) 0px, transparent 40%),
+      radial-gradient(at 50% 92%, rgba(16, 185, 129, 0.05) 0px, transparent 50%);
+    background-attachment: fixed;
+    color: #F4F4F6;
   }
 
   button,
@@ -37,25 +47,56 @@
   }
 }
 
-/* Sleek Dark Black Theme Overrides */
+/* =========================================================
+   LIGHT MODE GLASSMORPHISM
+   ========================================================= */
+html:not(.dark) .bg-white {
+  background-color: rgba(255, 255, 255, 0.74) !important;
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
+}
+
+html:not(.dark) .bg-ivory {
+  background-color: transparent !important;
+}
+
+html:not(.dark) .shadow-card {
+  box-shadow:
+    0 4px 20px -2px rgba(23, 77, 56, 0.06),
+    inset 0 1px 0 0 rgba(255, 255, 255, 0.75) !important;
+}
+
+html:not(.dark) .shadow-elevated {
+  box-shadow:
+    0 16px 40px -8px rgba(23, 77, 56, 0.14),
+    inset 0 1px 0 0 rgba(255, 255, 255, 0.8) !important;
+}
+
+/* =========================================================
+   DARK MODE OBSIDIAN GLASSMORPHISM & HIGH-CONTRAST FIXES
+   ========================================================= */
 html.dark .bg-white {
-  background-color: #121216 !important;
+  background-color: rgba(18, 18, 24, 0.78) !important;
+  backdrop-filter: blur(16px);
+  -webkit-backdrop-filter: blur(16px);
 }
 
 html.dark .bg-ivory {
-  background-color: #09090B !important;
+  background-color: transparent !important;
 }
 
-html.dark .bg-ivory-50 {
-  background-color: #1A1A20 !important;
+html.dark .bg-ivory-50,
+html.dark .bg-ivory-50\/70,
+html.dark .bg-ivory-50\/40 {
+  background-color: rgba(28, 28, 36, 0.75) !important;
 }
 
 html.dark .bg-ivory-100 {
-  background-color: #1E1E26 !important;
+  background-color: rgba(34, 34, 44, 0.82) !important;
 }
 
 html.dark .bg-ivory-200 {
-  background-color: #272730 !important;
+  background-color: rgba(46, 46, 58, 0.85) !important;
 }
 
 html.dark .bg-forest-50 {
@@ -66,36 +107,114 @@ html.dark .bg-forest-100 {
   background-color: rgba(52, 211, 153, 0.22) !important;
 }
 
-html.dark .bg-gold-50 {
+html.dark .bg-gold-50,
+html.dark .bg-gold-50\/20,
+html.dark .bg-gold-50\/30 {
   background-color: rgba(251, 191, 36, 0.12) !important;
 }
 
 html.dark .bg-gold-100 {
-  background-color: rgba(251, 191, 36, 0.2) !important;
+  background-color: rgba(251, 191, 36, 0.22) !important;
 }
 
-html.dark .bg-terracotta-50 {
-  background-color: rgba(248, 113, 113, 0.14) !important;
+html.dark .bg-terracotta-50,
+html.dark .bg-terracotta-50\/40 {
+  background-color: rgba(248, 113, 113, 0.15) !important;
 }
 
+/* Hover state overrides in dark mode (prevents white flashes) */
+html.dark .hover\:bg-ivory:hover,
+html.dark .hover\:bg-ivory-50:hover,
+html.dark .hover\:bg-ivory-50\/70:hover,
+html.dark .hover\:bg-ivory-200:hover {
+  background-color: rgba(44, 44, 56, 0.9) !important;
+}
+
+html.dark .hover\:bg-forest-50:hover,
+html.dark .hover\:bg-forest-100:hover {
+  background-color: rgba(52, 211, 153, 0.24) !important;
+}
+
+html.dark .hover\:bg-gold-50:hover,
+html.dark .hover\:bg-gold-100:hover {
+  background-color: rgba(251, 191, 36, 0.24) !important;
+}
+
+html.dark .hover\:bg-terracotta-50:hover,
+html.dark .hover\:bg-terracotta-50\/80:hover {
+  background-color: rgba(248, 113, 113, 0.25) !important;
+}
+
+/* Pastel semantic badges/buttons (Holidays & Meal Entry) */
+html.dark .bg-orange-50,
+html.dark .bg-orange-100 {
+  background-color: rgba(251, 146, 60, 0.16) !important;
+}
+html.dark .border-orange-200 {
+  border-color: rgba(251, 146, 60, 0.35) !important;
+}
+html.dark .text-orange-800,
+html.dark .text-orange-900 {
+  color: #FDBA74 !important;
+}
+
+html.dark .bg-green-50,
+html.dark .bg-green-100 {
+  background-color: rgba(74, 222, 128, 0.16) !important;
+}
+html.dark .border-green-200 {
+  border-color: rgba(74, 222, 128, 0.35) !important;
+}
+html.dark .text-green-800,
+html.dark .text-green-900 {
+  color: #86EFAC !important;
+}
+
+html.dark .bg-blue-50,
+html.dark .bg-blue-100 {
+  background-color: rgba(96, 165, 250, 0.16) !important;
+}
+html.dark .border-blue-200 {
+  border-color: rgba(96, 165, 250, 0.35) !important;
+}
+html.dark .text-blue-800,
+html.dark .text-blue-900 {
+  color: #93C5FD !important;
+}
+
+html.dark .bg-purple-50,
+html.dark .bg-purple-50\/60,
+html.dark .bg-purple-100 {
+  background-color: rgba(192, 132, 252, 0.16) !important;
+}
+html.dark .border-purple-200 {
+  border-color: rgba(192, 132, 252, 0.35) !important;
+}
+html.dark .text-purple-700,
+html.dark .text-purple-900 {
+  color: #D8B4FE !important;
+}
+
+/* Borders */
 html.dark .border-ivory-100 {
-  border-color: #202028 !important;
+  border-color: rgba(255, 255, 255, 0.06) !important;
 }
 
 html.dark .border-ivory-200 {
-  border-color: #2A2A35 !important;
+  border-color: rgba(255, 255, 255, 0.1) !important;
 }
 
 html.dark .border-forest-100 {
-  border-color: rgba(52, 211, 153, 0.28) !important;
+  border-color: rgba(74, 222, 128, 0.25) !important;
 }
 
 html.dark .divide-ivory-100 > :not([hidden]) ~ :not([hidden]) {
-  border-color: #22222B !important;
+  border-color: rgba(255, 255, 255, 0.07) !important;
 }
 
+/* High-contrast Text & Numbers */
 html.dark .text-ink {
-  color: #F4F4F5 !important;
+  color: #F4F4F6 !important;
 }
 
 html.dark .text-ink-muted {
@@ -122,41 +241,66 @@ html.dark .text-status-error {
   color: #F87171 !important;
 }
 
+/* Glass Shadows in Dark Mode */
 html.dark .shadow-card {
-  box-shadow: 0 1px 3px 0 rgba(0, 0, 0, 0.5), 0 0 0 1px rgba(255, 255, 255, 0.04) !important;
+  box-shadow:
+    0 8px 24px -4px rgba(0, 0, 0, 0.65),
+    inset 0 1px 0 0 rgba(255, 255, 255, 0.06) !important;
 }
 
 html.dark .shadow-elevated {
-  box-shadow: 0 16px 36px -8px rgba(0, 0, 0, 0.75), 0 0 0 1px rgba(255, 255, 255, 0.07) !important;
+  box-shadow:
+    0 20px 44px -8px rgba(0, 0, 0, 0.85),
+    inset 0 1px 0 0 rgba(255, 255, 255, 0.08) !important;
 }
 
+/* Form Controls & Native Selects */
 html.dark input,
 html.dark select,
 html.dark textarea {
-  background-color: #1A1A20;
-  color: #F4F4F5;
-  border-color: #2E2E3A;
+  background-color: rgba(24, 24, 32, 0.9) !important;
+  color: #F4F4F6 !important;
+  border-color: rgba(255, 255, 255, 0.12) !important;
+}
+
+html.dark select option {
+  background-color: #14141A;
+  color: #F4F4F6;
+}
+
+html.dark input:disabled,
+html.dark select:disabled,
+html.dark textarea:disabled {
+  background-color: rgba(20, 20, 26, 0.55) !important;
+  color: #71717A !important;
 }
 
 html.dark input::placeholder,
 html.dark textarea::placeholder {
-  color: #71717A;
+  color: #71717A !important;
 }
 
+/* Charts (Recharts) */
 html.dark .recharts-cartesian-grid line {
-  stroke: #272730;
+  stroke: rgba(255, 255, 255, 0.08);
 }
 
 html.dark .recharts-text {
   fill: #A1A1AA;
 }
 
-html.dark .recharts-default-tooltip {
-  background-color: #121216 !important;
-  border-color: #2E2E3A !important;
-  color: #F4F4F5 !important;
+html.dark .recharts-legend-item-text {
+  color: #D4D4D8 !important;
 }
 
+html.dark .recharts-default-tooltip {
+  background-color: rgba(18, 18, 24, 0.92) !important;
+  border-color: rgba(255, 255, 255, 0.12) !important;
+  color: #F4F4F6 !important;
+  backdrop-filter: blur(12px);
+}
+
+/* Safe areas & Scrollbar */
 .safe-top {
   padding-top: env(safe-area-inset-top, 0px);
 }
@@ -174,19 +318,18 @@ html.dark .recharts-default-tooltip {
   scrollbar-width: none;
 }
 
-/* Custom subtle scrollbar for bulk meal entry matrix */
 ::-webkit-scrollbar {
   width: 8px;
   height: 8px;
 }
 
 ::-webkit-scrollbar-track {
-  background: #EFE6D5;
+  background: rgba(239, 230, 213, 0.5);
   border-radius: 4px;
 }
 
 html.dark ::-webkit-scrollbar-track {
-  background: #121216;
+  background: rgba(18, 18, 24, 0.6);
 }
 
 ::-webkit-scrollbar-thumb {
@@ -205,6 +348,7 @@ html.dark ::-webkit-scrollbar-thumb {
 @media print {
   body {
     background-color: #FFFFFF !important;
+    background-image: none !important;
   }
   .no-print {
     display: none !important;

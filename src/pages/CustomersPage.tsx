@@ -3,16 +3,17 @@ import { useForm } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { z } from 'zod';
 import { toast } from 'sonner';
-import { Plus, Search, UserX, UserCheck, Eye, Edit2, X, Phone, MapPin } from 'lucide-react';
+import { Plus, Search, UserX, UserCheck, Edit2, X, Phone, MapPin, ChevronRight, Trash2 } from 'lucide-react';
 import { format } from 'date-fns';
 import { useAuth } from '@/contexts/AuthContext';
 import {
+  deleteCustomer,
   fetchCustomerHistory,
   fetchCustomers,
   toggleCustomerStatus,
   upsertCustomer,
 } from '@/services/api';
-import { formatCurrency } from '@/lib/calculations';
+import { formatCurrency, getLatestInvoicesByCustomer } from '@/lib/calculations';
 import type { Customer, DailyEntry, MealTiming, MonthlyInvoice, Payment } from '@/types/database';
 import { ConfirmDialog } from '@/components/ui/ConfirmDialog';
 
@@ -38,6 +39,8 @@ export function CustomersPage() {
   const [modalOpen, setModalOpen] = useState(false);
   const [editingCustomer, setEditingCustomer] = useState<Customer | null>(null);
   const [confirmTarget, setConfirmTarget] = useState<Customer | null>(null);
+  const [deleteTarget, setDeleteTarget] = useState<Customer | null>(null);
+  const [deleting, setDeleting] = useState(false);
   const [submitError, setSubmitError] = useState<string | null>(null);
 
   // Profile Drawer State
@@ -136,14 +139,35 @@ export function CustomersPage() {
   const handleToggleStatus = async () => {
     if (!confirmTarget) return;
     try {
-      await toggleCustomerStatus(confirmTarget);
+      const updated = await toggleCustomerStatus(confirmTarget);
       toast.success(
         confirmTarget.status === 'active' ? 'Customer deactivated (records preserved)' : 'Customer reactivated'
       );
+      if (profileCustomer?.id === updated.id) {
+        setProfileCustomer(updated);
+      }
       setConfirmTarget(null);
       await loadCustomers();
     } catch (err) {
       toast.error(err instanceof Error ? err.message : 'Failed to update status');
+    }
+  };
+
+  const handleDeleteCustomer = async () => {
+    if (!deleteTarget) return;
+    setDeleting(true);
+    try {
+      await deleteCustomer(deleteTarget);
+      toast.success(`Deleted ${deleteTarget.full_name}`);
+      if (profileCustomer?.id === deleteTarget.id) {
+        setProfileCustomer(null);
+      }
+      setDeleteTarget(null);
+      await loadCustomers();
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : 'Failed to delete customer');
+    } finally {
+      setDeleting(false);
     }
   };
 
@@ -190,9 +214,8 @@ export function CustomersPage() {
     const totalPaid = profilePayments
       .filter((p) => p.status === 'completed')
       .reduce((sum, p) => sum + Number(p.amount || 0), 0);
-    const outstanding = profileInvoices
-      .filter((i) => i.status !== 'revised')
-      .reduce((sum, i) => sum + Number(i.remaining_balance || 0), 0);
+    const latestInv = getLatestInvoicesByCustomer(profileInvoices)[0];
+    const outstanding = latestInv ? Number(latestInv.remaining_balance || 0) : 0;
     const breakfastTotal = activeEntries
       .filter((e) => e.meal_timing === 'breakfast')
       .reduce((sum, e) => sum + Number(e.total_amount || 0), 0);
@@ -278,63 +301,33 @@ export function CustomersPage() {
           </div>
         ) : (
           filtered.map((c) => (
-            <div
+            <button
+              type="button"
               key={c.id}
-              className="rounded-2xl border border-ivory-200 bg-white p-4 shadow-card"
+              onClick={() => openProfile(c)}
+              className="flex w-full items-center justify-between gap-3 rounded-2xl border border-ivory-200 bg-white p-4 text-left shadow-card transition-colors hover:bg-ivory-50/70"
             >
-              <div className="flex items-start justify-between gap-2">
-                <div className="min-w-0">
+              <div className="min-w-0 flex-1">
+                <div className="flex items-center gap-2">
                   <div className="truncate text-base font-bold text-ink">{c.full_name}</div>
+                  <span
+                    className={`shrink-0 rounded-full px-2.5 py-0.5 text-[11px] font-semibold capitalize ${
+                      c.status === 'active'
+                        ? 'bg-forest-100 text-forest'
+                        : 'bg-ivory-200 text-ink-muted'
+                    }`}
+                  >
+                    {c.status}
+                  </span>
                 </div>
-                <span
-                  className={`shrink-0 rounded-full px-2.5 py-0.5 text-[11px] font-semibold capitalize ${
-                    c.status === 'active'
-                      ? 'bg-forest-100 text-forest'
-                      : 'bg-ivory-200 text-ink-muted'
-                  }`}
-                >
-                  {c.status}
-                </span>
+                <div className="mt-1.5 flex items-center gap-3 text-xs text-ink-muted">
+                  <span>{c.phone || 'No phone'}</span>
+                  <span>•</span>
+                  <span>Joined {c.joining_date}</span>
+                </div>
               </div>
-              <div className="mt-2 flex items-center justify-between text-xs text-ink-muted">
-                {c.phone ? (
-                  <a href={`tel:${c.phone}`} className="inline-flex items-center gap-1 font-medium text-forest">
-                    <Phone className="h-3.5 w-3.5" /> {c.phone}
-                  </a>
-                ) : (
-                  <span className="text-ink-muted">No phone</span>
-                )}
-                <span>Joined {c.joining_date}</span>
-              </div>
-              <div className="mt-3 grid grid-cols-3 gap-2 border-t border-ivory-100 pt-3">
-                <button
-                  onClick={() => openProfile(c)}
-                  className="inline-flex items-center justify-center gap-1 rounded-xl bg-forest-50 py-2 text-xs font-semibold text-forest"
-                >
-                  <Eye className="h-3.5 w-3.5" /> Profile
-                </button>
-                <button
-                  onClick={() => openEditModal(c)}
-                  className="inline-flex items-center justify-center gap-1 rounded-xl bg-gold-50 py-2 text-xs font-semibold text-gold-600"
-                >
-                  <Edit2 className="h-3.5 w-3.5" /> Edit
-                </button>
-                <button
-                  onClick={() => setConfirmTarget(c)}
-                  className="inline-flex items-center justify-center gap-1 rounded-xl bg-terracotta-50 py-2 text-xs font-semibold text-terracotta"
-                >
-                  {c.status === 'active' ? (
-                    <>
-                      <UserX className="h-3.5 w-3.5" /> Pause
-                    </>
-                  ) : (
-                    <>
-                      <UserCheck className="h-3.5 w-3.5" /> Activate
-                    </>
-                  )}
-                </button>
-              </div>
-            </div>
+              <ChevronRight className="h-5 w-5 shrink-0 text-ink-muted" />
+            </button>
           ))
         )}
       </div>
@@ -367,7 +360,11 @@ export function CustomersPage() {
                 </tr>
               ) : (
                 filtered.map((c) => (
-                  <tr key={c.id} className="hover:bg-ivory-50/70">
+                  <tr
+                    key={c.id}
+                    onClick={() => openProfile(c)}
+                    className="cursor-pointer hover:bg-ivory-50/70"
+                  >
                     <td className="px-4 py-3 font-medium text-ink">{c.full_name}</td>
                     <td className="px-4 py-3 text-ink-muted">{c.phone || '-'}</td>
                     <td className="px-4 py-3 text-ink-muted">{c.joining_date}</td>
@@ -383,33 +380,7 @@ export function CustomersPage() {
                       </span>
                     </td>
                     <td className="px-4 py-3 text-right">
-                      <div className="inline-flex items-center gap-1.5">
-                        <button
-                          onClick={() => openProfile(c)}
-                          className="rounded-lg p-1.5 text-forest hover:bg-forest-50"
-                          title="View Profile"
-                        >
-                          <Eye className="h-4 w-4" />
-                        </button>
-                        <button
-                          onClick={() => openEditModal(c)}
-                          className="rounded-lg p-1.5 text-gold-600 hover:bg-gold-50"
-                          title="Edit"
-                        >
-                          <Edit2 className="h-4 w-4" />
-                        </button>
-                        <button
-                          onClick={() => setConfirmTarget(c)}
-                          className="rounded-lg p-1.5 text-terracotta hover:bg-terracotta-50"
-                          title={c.status === 'active' ? 'Deactivate' : 'Reactivate'}
-                        >
-                          {c.status === 'active' ? (
-                            <UserX className="h-4 w-4" />
-                          ) : (
-                            <UserCheck className="h-4 w-4" />
-                          )}
-                        </button>
-                      </div>
+                      <ChevronRight className="ml-auto h-5 w-5 text-ink-muted" />
                     </td>
                   </tr>
                 ))
@@ -568,6 +539,39 @@ export function CustomersPage() {
                 <>
                   {profileTab === 'overview' && (
                     <div className="space-y-4">
+                      {/* Inside Profile Actions: Edit, Pause/Activate, Delete */}
+                      <div className="grid grid-cols-3 gap-2">
+                        <button
+                          type="button"
+                          onClick={() => openEditModal(profileCustomer)}
+                          className="inline-flex items-center justify-center gap-1.5 rounded-xl bg-gold-50 py-2.5 text-xs font-semibold text-gold-600 hover:bg-gold-100"
+                        >
+                          <Edit2 className="h-3.5 w-3.5" /> Edit
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setConfirmTarget(profileCustomer)}
+                          className="inline-flex items-center justify-center gap-1.5 rounded-xl bg-ivory-50 py-2.5 text-xs font-semibold text-forest hover:bg-ivory-200"
+                        >
+                          {profileCustomer.status === 'active' ? (
+                            <>
+                              <UserX className="h-3.5 w-3.5" /> Pause
+                            </>
+                          ) : (
+                            <>
+                              <UserCheck className="h-3.5 w-3.5" /> Activate
+                            </>
+                          )}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setDeleteTarget(profileCustomer)}
+                          className="inline-flex items-center justify-center gap-1.5 rounded-xl bg-terracotta-50 py-2.5 text-xs font-semibold text-status-error hover:bg-terracotta-50/80"
+                        >
+                          <Trash2 className="h-3.5 w-3.5" /> Delete
+                        </button>
+                      </div>
+
                       {/* Financial Summary Cards */}
                       <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
                         <div className="rounded-2xl border border-ivory-200 bg-ivory-50 p-4">
@@ -589,12 +593,20 @@ export function CustomersPage() {
                           </div>
                         </div>
                         <div className="rounded-2xl border border-gold/40 bg-gold-50 p-4">
-                          <div className="text-xs font-medium text-ink-muted">Outstanding Balance</div>
-                          <div className="mt-1 text-xl font-bold text-terracotta">
-                            {formatCurrency(profileSummary.outstanding)}
+                          <div className="text-xs font-medium text-ink-muted">
+                            {profileSummary.outstanding < 0 ? 'Advance Credit' : 'Outstanding Balance'}
+                          </div>
+                          <div
+                            className={`mt-1 text-xl font-bold ${
+                              profileSummary.outstanding < 0 ? 'text-status-success' : 'text-terracotta'
+                            }`}
+                          >
+                            {formatCurrency(Math.abs(profileSummary.outstanding))}
                           </div>
                           <div className="mt-0.5 text-[11px] text-ink-muted">
-                            {profileInvoices.filter((i) => i.status !== 'revised' && Number(i.remaining_balance) > 0).length} open bills
+                            {profileSummary.outstanding < 0
+                              ? 'Available for future bills'
+                              : `${profileInvoices.filter((i) => i.status !== 'revised' && Number(i.remaining_balance) > 0).length} open bills`}
                           </div>
                         </div>
                       </div>
@@ -725,6 +737,17 @@ export function CustomersPage() {
         variant={confirmTarget?.status === 'active' ? 'warning' : 'primary'}
         onConfirm={handleToggleStatus}
         onCancel={() => setConfirmTarget(null)}
+      />
+
+      <ConfirmDialog
+        open={Boolean(deleteTarget)}
+        title={`Delete ${deleteTarget?.full_name}?`}
+        description="This will permanently delete this customer along with their meal entries, holidays, invoices, and payment history. This action cannot be undone."
+        confirmLabel="Delete Permanently"
+        variant="danger"
+        loading={deleting}
+        onConfirm={handleDeleteCustomer}
+        onCancel={() => setDeleteTarget(null)}
       />
     </div>
   );

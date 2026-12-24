@@ -259,3 +259,33 @@ export function isMealHolidayForBusiness(
       (h.holiday_type === 'full_day' || h.holiday_type === timing)
   );
 }
+
+/**
+ * Since each month's active invoice already carries forward `previous_balance`
+ * into `remaining_balance` via FIFO reconciliation, a customer's true cumulative
+ * balance (positive = due, negative = advance credit) is the `remaining_balance`
+ * of their latest non-revised invoice.
+ */
+export function getLatestInvoicesByCustomer<
+  T extends {
+    customer_id: string;
+    billing_year: number;
+    billing_month: number;
+    status: string;
+    remaining_balance: number;
+  }
+>(invoices: T[]): T[] {
+  const latestMap = new Map<string, T>();
+  for (const inv of invoices) {
+    if (inv.status === 'revised') continue;
+    const prev = latestMap.get(inv.customer_id);
+    if (
+      !prev ||
+      inv.billing_year > prev.billing_year ||
+      (inv.billing_year === prev.billing_year && inv.billing_month > prev.billing_month)
+    ) {
+      latestMap.set(inv.customer_id, inv);
+    }
+  }
+  return Array.from(latestMap.values());
+}

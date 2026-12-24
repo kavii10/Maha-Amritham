@@ -25,7 +25,7 @@ import {
   fetchMonthlyInvoices,
   fetchPayments,
 } from '@/services/api';
-import { calculateProfitAndLoss, formatCurrency } from '@/lib/calculations';
+import { calculateProfitAndLoss, formatCurrency, getLatestInvoicesByCustomer } from '@/lib/calculations';
 import type {
   Customer,
   DailyEntry,
@@ -164,12 +164,14 @@ export function DashboardPage() {
     [payments, rangeStart, rangeEnd]
   );
 
+  const latestInvoices = useMemo(() => getLatestInvoicesByCustomer(invoices), [invoices]);
+
   const pendingCustomerPayments = useMemo(
     () =>
-      invoices
-        .filter((i) => i.status !== 'revised' && Number(i.remaining_balance) > 0)
+      latestInvoices
+        .filter((i) => Number(i.remaining_balance) > 0)
         .reduce((sum, i) => sum + Number(i.remaining_balance), 0),
-    [invoices]
+    [latestInvoices]
   );
 
   const pnl = useMemo(
@@ -376,7 +378,7 @@ export function DashboardPage() {
                     <div className="font-semibold text-terracotta">{h.holiday_date}</div>
                     <div className="text-ink-muted">{h.reason || 'Business Holiday'}</div>
                   </div>
-                  <span className="rounded-full bg-white px-2 py-0.5 text-[10px] font-semibold uppercase text-terracotta">
+                  <span className="rounded-full bg-white/90 px-2 py-0.5 text-[10px] font-semibold uppercase text-terracotta dark:bg-black/40">
                     {h.holiday_type.replace('_', ' ')}
                   </span>
                 </li>
@@ -391,11 +393,11 @@ export function DashboardPage() {
         <div className="rounded-2xl border border-ivory-200 bg-white p-5 shadow-card">
           <div className="mb-3 flex items-center justify-between">
             <h3 className="font-serif text-base font-semibold text-forest">Pending Customer Payments</h3>
-            <Link to="/payments" className="text-xs font-medium text-forest hover:underline">
+            <Link to="/billing" className="text-xs font-medium text-forest hover:underline">
               Record Payment
             </Link>
           </div>
-          {invoices.filter((i) => i.status !== 'revised' && Number(i.remaining_balance) > 0).length === 0 ? (
+          {latestInvoices.filter((i) => Number(i.remaining_balance) > 0).length === 0 ? (
             <p className="text-xs text-ink-muted">No pending invoice balances.</p>
           ) : (
             <div className="overflow-x-auto">
@@ -408,8 +410,8 @@ export function DashboardPage() {
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-ivory-100">
-                  {invoices
-                    .filter((i) => i.status !== 'revised' && Number(i.remaining_balance) > 0)
+                  {latestInvoices
+                    .filter((i) => Number(i.remaining_balance) > 0)
                     .slice(0, 5)
                     .map((inv) => (
                       <tr key={inv.id}>

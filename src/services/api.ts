@@ -1,10 +1,11 @@
 import { requireSupabase } from '@/lib/supabase';
 import type {
-  AuditLog,
   BusinessSettings,
   Customer,
   CustomerHoliday,
   DailyEntry,
+  DailyMenuOverride,
+  DayOfWeek,
   Expense,
   ExpenseCategory,
   FoodCategory,
@@ -19,32 +20,6 @@ import type {
   PaymentMethod,
 } from '@/types/database';
 import { calculateMonthlyInvoiceSummary, roundMoney } from '@/lib/calculations';
-
-export async function logAudit(params: {
-  entityType: string;
-  entityId?: string | null;
-  action: string;
-  oldData?: Record<string, unknown> | null;
-  newData?: Record<string, unknown> | null;
-  reason?: string;
-}) {
-  try {
-    const sb = requireSupabase();
-    const { data: userData } = await sb.auth.getUser();
-    await sb.from('audit_logs').insert({
-      entity_type: params.entityType,
-      entity_id: params.entityId ?? null,
-      action: params.action,
-      actor_id: userData.user?.id ?? null,
-      actor_email: userData.user?.email ?? null,
-      old_data: params.oldData ?? null,
-      new_data: params.newData ?? null,
-      reason: params.reason ?? null,
-    });
-  } catch (err) {
-    console.warn('Audit log skipped:', err);
-  }
-}
 
 // ---------------- CUSTOMERS ----------------
 export async function fetchCustomers(): Promise<Customer[]> {
@@ -76,7 +51,6 @@ export async function upsertCustomer(
       .select()
       .single();
     if (error) throw error;
-    await logAudit({ entityType: 'customer', entityId: id, action: 'update', newData: sanitized as Record<string, unknown> });
     return data;
   } else {
     const { data: userData } = await sb.auth.getUser();
@@ -86,7 +60,6 @@ export async function upsertCustomer(
       .select()
       .single();
     if (error) throw error;
-    await logAudit({ entityType: 'customer', entityId: data.id, action: 'create', newData: sanitized as Record<string, unknown> });
     return data;
   }
 }
@@ -104,7 +77,7 @@ export async function fetchCustomerHistory(customerId: string): Promise<{
       .eq('customer_id', customerId)
       .neq('status', 'cancelled')
       .order('entry_date', { ascending: false })
-      .limit(200),
+      .limit(2000),
     sb
       .from('monthly_invoices')
       .select('*, invoice_items(*)')
@@ -136,14 +109,36 @@ export async function toggleCustomerStatus(customer: Customer): Promise<Customer
     .select()
     .single();
   if (error) throw error;
-  await logAudit({
-    entityType: 'customer',
-    entityId: customer.id,
-    action: nextStatus === 'inactive' ? 'deactivate' : 'reactivate',
-    oldData: { status: customer.status },
-    newData: { status: nextStatus },
-  });
   return data;
+}
+
+export async function deleteCustomer(customer: Customer): Promise<void> {
+  const sb = requireSupabase();
+  const { error: rpcErr } = await sb.rpc('delete_customer_cascade', {
+    p_customer_id: customer.id,
+  });
+
+  if (rpcErr) {
+    // Fallback if migration 008 has not been executed yet
+    const { data: custPayments } = await sb.from('payments').select('id').eq('customer_id', customer.id);
+    const { data: custInvoices } = await sb.from('monthly_invoices').select('id').eq('customer_id', customer.id);
+    const paymentIds = (custPayments ?? []).map((p) => p.id);
+    const invoiceIds = (custInvoices ?? []).map((i) => i.id);
+
+    if (paymentIds.length > 0) {
+      await sb.from('payment_allocations').delete().in('payment_id', paymentIds);
+    }
+    if (invoiceIds.length > 0) {
+      await sb.from('payment_allocations').delete().in('invoice_id', invoiceIds);
+    }
+    await sb.from('payments').delete().eq('customer_id', customer.id);
+    await sb.from('monthly_invoices').delete().eq('customer_id', customer.id);
+    await sb.from('customer_holidays').delete().eq('customer_id', customer.id);
+    await sb.from('daily_entries').delete().eq('customer_id', customer.id);
+
+    const { error: delErr } = await sb.from('customers').delete().eq('id', customer.id);
+    if (delErr) throw delErr;
+  }
 }
 
 // ---------------- FOOD MENU & PRICING ----------------
@@ -213,6 +208,7 @@ export async function saveFoodItem(
     name: string;
     category_id: string;
     meal_timings: MealTiming[];
+    scheduled_days?: DayOfWeek[];
     price: number;
     unit: string;
     is_available: boolean;
@@ -225,12 +221,23 @@ export async function saveFoodItem(
   const sb = requireSupabase();
 
   if (existing) {
-    const { data, error } = await sb
+    let { data, error } = await sb
       .from('food_items')
       .update(payload)
       .eq('id', existing.id)
       .select('*, food_categories(*)')
       .single();
+    if (error && error.message?.includes('scheduled_days')) {
+      const { scheduled_days: _omit, ...fallbackPayload } = payload;
+      const retry = await sb
+        .from('food_items')
+        .update(fallbackPayload)
+        .eq('id', existing.id)
+        .select('*, food_categories(*)')
+        .single();
+      data = retry.data;
+      error = retry.error;
+    }
     if (error) throw error;
 
     if (roundMoney(existing.price) !== roundMoney(payload.price)) {
@@ -243,29 +250,59 @@ export async function saveFoodItem(
         reason: priceChangeReason || 'Menu price updated',
       });
     }
-    await logAudit({
-      entityType: 'food_item',
-      entityId: existing.id,
-      action: 'update',
-      oldData: { price: existing.price, is_available: existing.is_available },
-      newData: payload as unknown as Record<string, unknown>,
-    });
     return data;
   } else {
-    const { data, error } = await sb
+    let { data, error } = await sb
       .from('food_items')
       .insert(payload)
       .select('*, food_categories(*)')
       .single();
+    if (error && error.message?.includes('scheduled_days')) {
+      const { scheduled_days: _omit, ...fallbackPayload } = payload;
+      const retry = await sb
+        .from('food_items')
+        .insert(fallbackPayload)
+        .select('*, food_categories(*)')
+        .single();
+      data = retry.data;
+      error = retry.error;
+    }
     if (error) throw error;
-    await logAudit({
-      entityType: 'food_item',
-      entityId: data.id,
-      action: 'create',
-      newData: payload as unknown as Record<string, unknown>,
-    });
     return data;
   }
+}
+
+export async function fetchDailyMenuOverridesByDate(entryDate: string): Promise<DailyMenuOverride[]> {
+  try {
+    const sb = requireSupabase();
+    const { data, error } = await sb
+      .from('daily_menu_overrides')
+      .select('*')
+      .eq('override_date', entryDate);
+    if (error) return [];
+    return data ?? [];
+  } catch {
+    return [];
+  }
+}
+
+export async function saveDailyMenuOverride(params: {
+  overrideDate: string;
+  mealTiming: MealTiming;
+  foodItemIds: string[];
+}): Promise<void> {
+  const sb = requireSupabase();
+  const { data: userData } = await sb.auth.getUser();
+  const { error } = await sb.from('daily_menu_overrides').upsert(
+    {
+      override_date: params.overrideDate,
+      meal_timing: params.mealTiming,
+      food_item_ids: params.foodItemIds,
+      created_by: userData.user?.id ?? null,
+    },
+    { onConflict: 'override_date,meal_timing' }
+  );
+  if (error) throw error;
 }
 
 // ---------------- DAILY MEAL ENTRY & SESSIONS ----------------
@@ -366,13 +403,6 @@ export async function updateMealSessionStatus(
     .eq('meal_timing', mealTiming)
     .neq('status', 'cancelled');
 
-  await logAudit({
-    entityType: 'meal_session',
-    entityId: data.id,
-    action: status === 'closed' ? 'close_session' : 'reopen_session',
-    reason,
-    newData: { entryDate, mealTiming, status },
-  });
   return data;
 }
 
@@ -420,13 +450,6 @@ export async function createBusinessHoliday(params: {
       .eq('meal_timing', params.holiday_type);
   }
 
-  await logAudit({
-    entityType: 'holiday',
-    entityId: data.id,
-    action: 'create_holiday',
-    newData: params as unknown as Record<string, unknown>,
-    reason: params.reason,
-  });
   return data;
 }
 
@@ -443,12 +466,6 @@ export async function cancelBusinessHoliday(holidayId: string, reason: string): 
     })
     .eq('id', holidayId);
   if (error) throw error;
-  await logAudit({
-    entityType: 'holiday',
-    entityId: holidayId,
-    action: 'cancel_holiday',
-    reason,
-  });
 }
 
 export async function fetchCustomerHolidays(): Promise<CustomerHoliday[]> {
@@ -480,12 +497,6 @@ export async function createCustomerHoliday(params: {
     .select('*, customers(*)')
     .single();
   if (error) throw error;
-  await logAudit({
-    entityType: 'customer_holiday',
-    entityId: data.id,
-    action: 'create',
-    newData: params as unknown as Record<string, unknown>,
-  });
   return data;
 }
 
@@ -502,12 +513,6 @@ export async function cancelCustomerHoliday(id: string, reason: string): Promise
     })
     .eq('id', id);
   if (error) throw error;
-  await logAudit({
-    entityType: 'customer_holiday',
-    entityId: id,
-    action: 'cancel',
-    reason,
-  });
 }
 
 // ---------------- MONTHLY BILLING ----------------
@@ -522,6 +527,102 @@ export async function fetchMonthlyInvoices(year?: number, month?: number): Promi
   const { data, error } = await query;
   if (error) throw error;
   return data ?? [];
+}
+
+/**
+ * Reconciles all non-revised monthly invoices for a customer in chronological order (FIFO):
+ * - Previous unpaid month balances are settled first, then current month, and any excess
+ *   payment is carried as advance credit (negative remaining_balance on the latest invoice,
+ *   automatically applied to future months).
+ */
+export async function syncCustomerInvoicesAndCredits(customerId: string): Promise<void> {
+  const sb = requireSupabase();
+
+  const [{ data: invoices, error: invErr }, { data: payments, error: payErr }] = await Promise.all([
+    sb
+      .from('monthly_invoices')
+      .select('id, billing_year, billing_month, current_charges, adjustments')
+      .eq('customer_id', customerId)
+      .neq('status', 'revised')
+      .order('billing_year', { ascending: true })
+      .order('billing_month', { ascending: true }),
+    sb
+      .from('payments')
+      .select('id, amount, payment_date, created_at')
+      .eq('customer_id', customerId)
+      .eq('status', 'completed')
+      .order('payment_date', { ascending: true })
+      .order('created_at', { ascending: true }),
+  ]);
+
+  if (invErr) throw invErr;
+  if (payErr) throw payErr;
+  if (!invoices || invoices.length === 0) return;
+
+  // Rebuild payment_allocations for this customer's invoices
+  const invoiceIds = invoices.map((i) => i.id);
+  await sb.from('payment_allocations').delete().in('invoice_id', invoiceIds);
+
+  let pool = roundMoney(
+    (payments ?? []).reduce((sum, p) => sum + Number(p.amount || 0), 0)
+  );
+  let prevRemaining = 0;
+
+  const paymentQueue = (payments ?? []).map((p) => ({
+    id: p.id,
+    left: Number(p.amount || 0),
+  }));
+
+  for (let idx = 0; idx < invoices.length; idx++) {
+    const inv = invoices[idx];
+    const isLast = idx === invoices.length - 1;
+    const prevBalance = roundMoney(prevRemaining);
+    const charges = roundMoney(Number(inv.current_charges || 0));
+    const adjustments = roundMoney(Number(inv.adjustments || 0));
+    const amountDue = roundMoney(prevBalance + charges + adjustments);
+
+    let allocated = 0;
+    if (isLast) {
+      allocated = roundMoney(pool);
+      pool = 0;
+    } else if (amountDue > 0 && pool > 0) {
+      allocated = roundMoney(Math.min(pool, amountDue));
+      pool = roundMoney(pool - allocated);
+    }
+
+    const remaining = roundMoney(amountDue - allocated);
+    const status =
+      remaining <= 0 ? 'paid' : allocated > 0 ? 'partially_paid' : 'finalized';
+
+    await sb
+      .from('monthly_invoices')
+      .update({
+        previous_balance: prevBalance,
+        payments_allocated: allocated,
+        remaining_balance: remaining,
+        status,
+      })
+      .eq('id', inv.id);
+
+    // Record FIFO payment_allocations rows
+    let toRecord = allocated;
+    for (const pq of paymentQueue) {
+      if (toRecord <= 0) break;
+      if (pq.left <= 0) continue;
+      const take = roundMoney(Math.min(pq.left, toRecord));
+      if (take > 0) {
+        await sb.from('payment_allocations').insert({
+          payment_id: pq.id,
+          invoice_id: inv.id,
+          allocated_amount: take,
+        });
+        pq.left = roundMoney(pq.left - take);
+        toRecord = roundMoney(toRecord - take);
+      }
+    }
+
+    prevRemaining = remaining;
+  }
 }
 
 export async function generateMonthlyInvoiceForCustomer(params: {
@@ -555,21 +656,28 @@ export async function generateMonthlyInvoiceForCustomer(params: {
 
   if (entriesErr) throw entriesErr;
 
-  // Previous outstanding balance from the most recent prior active invoice
-  // (avoids double-counting balances already carried forward across multiple prior months)
-  const { data: latestPriorInvoice } = await sb
-    .from('monthly_invoices')
-    .select('remaining_balance')
-    .eq('customer_id', params.customerId)
-    .neq('status', 'revised')
-    .lt('period_end', periodStart)
-    .order('period_end', { ascending: false })
-    .limit(1)
-    .maybeSingle();
+  // Check if customer has any prior unpaid balance, advance credit, or unallocated payments
+  const [{ data: latestPriorInvoice }, { data: completedPayments }] = await Promise.all([
+    sb
+      .from('monthly_invoices')
+      .select('remaining_balance')
+      .eq('customer_id', params.customerId)
+      .neq('status', 'revised')
+      .lt('period_end', periodStart)
+      .order('period_end', { ascending: false })
+      .limit(1)
+      .maybeSingle(),
+    sb
+      .from('payments')
+      .select('amount')
+      .eq('customer_id', params.customerId)
+      .eq('status', 'completed'),
+  ]);
 
   const previousBalance = Number(latestPriorInvoice?.remaining_balance || 0);
+  const hasAnyPayments = (completedPayments ?? []).length > 0;
 
-  if (!existingInv && (entries ?? []).length === 0 && previousBalance <= 0) {
+  if (!existingInv && (entries ?? []).length === 0 && previousBalance === 0 && !hasAnyPayments) {
     return { invoice: null, mode: 'skipped' };
   }
 
@@ -636,6 +744,9 @@ export async function generateMonthlyInvoiceForCustomer(params: {
     invoice = createdInv;
   }
 
+  // Reconcile all invoices & advance credits FIFO across months
+  await syncCustomerInvoicesAndCredits(params.customerId);
+
   // Aggregate items by food_item_id + unit_price_snapshot + meal_timing
   const itemMap = new Map<
     string,
@@ -675,13 +786,6 @@ export async function generateMonthlyInvoiceForCustomer(params: {
     const { error: itemsErr } = await sb.from('invoice_items').insert(invoiceItems);
     if (itemsErr) throw itemsErr;
   }
-
-  await logAudit({
-    entityType: 'monthly_invoice',
-    entityId: invoice.id,
-    action: existingInv ? 'recalculate' : 'generate',
-    newData: { invoice_number: invoice.invoice_number, current_charges: summary.currentCharges },
-  });
 
   return {
     invoice: { ...invoice, invoice_items: invoiceItems as MonthlyInvoice['invoice_items'] },
@@ -731,90 +835,56 @@ export async function recordCustomerPayment(params: {
     .single();
   if (error) throw error;
 
-  if (params.invoice_id) {
-    const { data: inv } = await sb
-      .from('monthly_invoices')
-      .select('id, payments_allocated, remaining_balance')
-      .eq('id', params.invoice_id)
-      .single();
+  // Automatically allocate FIFO across previous unpaid months first, then current month, then advance credit
+  await syncCustomerInvoicesAndCredits(params.customer_id);
 
-    if (inv) {
-      const allocAmount = Math.min(params.amount, Number(inv.remaining_balance));
-      if (allocAmount > 0) {
-        await sb.from('payment_allocations').insert({
-          payment_id: payment.id,
-          invoice_id: inv.id,
-          allocated_amount: allocAmount,
-        });
-        const newPaid = roundMoney(Number(inv.payments_allocated) + allocAmount);
-        const newRemaining = roundMoney(Number(inv.remaining_balance) - allocAmount);
-        await sb
-          .from('monthly_invoices')
-          .update({
-            payments_allocated: newPaid,
-            remaining_balance: newRemaining,
-            status: newRemaining <= 0 ? 'paid' : 'partially_paid',
-          })
-          .eq('id', inv.id);
-      }
-    }
-  }
-
-  await logAudit({
-    entityType: 'payment',
-    entityId: payment.id,
-    action: 'create',
-    newData: { amount: params.amount, method: params.payment_method, receipt: payment.receipt_number },
-  });
   return payment;
+}
+
+export async function updateCustomerPayment(
+  paymentId: string,
+  customerId: string,
+  payload: {
+    amount: number;
+    payment_date: string;
+    payment_method: PaymentMethod;
+    transaction_ref?: string | null;
+    notes?: string | null;
+  }
+): Promise<Payment> {
+  if (!Number.isFinite(payload.amount) || payload.amount <= 0) {
+    throw new Error('Payment amount must be greater than zero.');
+  }
+  const sb = requireSupabase();
+  const { data, error } = await sb
+    .from('payments')
+    .update({
+      amount: payload.amount,
+      payment_date: payload.payment_date,
+      payment_method: payload.payment_method,
+      transaction_ref: payload.transaction_ref || null,
+      notes: payload.notes || null,
+    })
+    .eq('id', paymentId)
+    .select('*, customers(*)')
+    .single();
+  if (error) throw error;
+
+  await syncCustomerInvoicesAndCredits(customerId);
+
+  return data;
 }
 
 export async function reversePayment(payment: Payment, reason: string): Promise<void> {
   const sb = requireSupabase();
-
-  // Roll back invoice allocations linked to this payment
-  const { data: allocations } = await sb
-    .from('payment_allocations')
-    .select('*')
-    .eq('payment_id', payment.id);
-
-  for (const alloc of allocations ?? []) {
-    const { data: inv } = await sb
-      .from('monthly_invoices')
-      .select('id, payments_allocated, remaining_balance')
-      .eq('id', alloc.invoice_id)
-      .maybeSingle();
-    if (inv) {
-      const allocAmt = Number(alloc.allocated_amount || 0);
-      const newPaid = Math.max(0, roundMoney(Number(inv.payments_allocated) - allocAmt));
-      const newRemaining = roundMoney(Number(inv.remaining_balance) + allocAmt);
-      await sb
-        .from('monthly_invoices')
-        .update({
-          payments_allocated: newPaid,
-          remaining_balance: newRemaining,
-          status: newRemaining <= 0 ? 'paid' : newPaid > 0 ? 'partially_paid' : 'finalized',
-        })
-        .eq('id', inv.id);
-    }
-  }
-
-  if ((allocations ?? []).length > 0) {
-    await sb.from('payment_allocations').delete().eq('payment_id', payment.id);
-  }
 
   const { error } = await sb
     .from('payments')
     .update({ status: 'reversed', notes: `${payment.notes || ''} [Reversed: ${reason}]`.trim() })
     .eq('id', payment.id);
   if (error) throw error;
-  await logAudit({
-    entityType: 'payment',
-    entityId: payment.id,
-    action: 'reverse',
-    oldData: { amount: payment.amount, status: payment.status },
-    reason,
-  });
+
+  await syncCustomerInvoicesAndCredits(payment.customer_id);
 }
 
 // ---------------- EXPENSES ----------------
@@ -882,7 +952,6 @@ export async function saveExpense(
       .select('*, expense_categories(*)')
       .single();
     if (error) throw error;
-    await logAudit({ entityType: 'expense', entityId: id, action: 'update', newData: payload as Record<string, unknown> });
     return data;
   } else {
     const { data: userData } = await sb.auth.getUser();
@@ -892,19 +961,17 @@ export async function saveExpense(
       .select('*, expense_categories(*)')
       .single();
     if (error) throw error;
-    await logAudit({ entityType: 'expense', entityId: data.id, action: 'create', newData: payload as Record<string, unknown> });
     return data;
   }
 }
 
-export async function reverseExpense(expenseId: string, reason: string): Promise<void> {
+export async function reverseExpense(expenseId: string, _reason: string): Promise<void> {
   const sb = requireSupabase();
   const { error } = await sb.from('expenses').update({ status: 'reversed' }).eq('id', expenseId);
   if (error) throw error;
-  await logAudit({ entityType: 'expense', entityId: expenseId, action: 'reverse', reason });
 }
 
-// ---------------- SETTINGS & AUDIT LOGS ----------------
+// ---------------- SETTINGS ----------------
 export async function fetchBusinessSettings(): Promise<BusinessSettings | null> {
   const sb = requireSupabase();
   const { data, error } = await sb.from('business_settings').select('*').limit(1).maybeSingle();
@@ -925,7 +992,6 @@ export async function updateBusinessSettings(
       .select()
       .single();
     if (error) throw error;
-    await logAudit({ entityType: 'business_settings', entityId: id, action: 'update', newData: payload as Record<string, unknown> });
     return data;
   } else {
     const { data, error } = await sb
@@ -934,18 +1000,6 @@ export async function updateBusinessSettings(
       .select()
       .single();
     if (error) throw error;
-    await logAudit({ entityType: 'business_settings', entityId: data.id, action: 'create', newData: payload as Record<string, unknown> });
     return data;
   }
-}
-
-export async function fetchAuditLogs(limit = 50): Promise<AuditLog[]> {
-  const sb = requireSupabase();
-  const { data, error } = await sb
-    .from('audit_logs')
-    .select('*')
-    .order('created_at', { ascending: false })
-    .limit(limit);
-  if (error) throw error;
-  return data ?? [];
 }

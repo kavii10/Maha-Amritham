@@ -11,7 +11,7 @@ import {
   fetchMonthlyInvoices,
   fetchPayments,
 } from '@/services/api';
-import { formatCurrency } from '@/lib/calculations';
+import { formatCurrency, getLatestInvoicesByCustomer } from '@/lib/calculations';
 import { exportTableToPDF, exportToCSV, exportToExcel } from '@/lib/exportUtils';
 import type {
   Customer,
@@ -85,6 +85,50 @@ export function ReportsPage() {
         toast.error(err instanceof Error ? err.message : 'Failed to load reports data');
       });
   }, [isConfigured, startDate, endDate]);
+
+  const overallNumbers = useMemo(() => {
+    const filterCust = (cid: string) => customerId === 'all' || cid === customerId;
+    const totalMealRevenue = entries
+      .filter((e) => filterCust(e.customer_id))
+      .reduce((s, e) => s + Number(e.total_amount || 0), 0);
+    const totalBilled = invoices
+      .filter(
+        (i) =>
+          i.status !== 'revised' &&
+          filterCust(i.customer_id) &&
+          i.period_end >= startDate &&
+          i.period_start <= endDate
+      )
+      .reduce((s, i) => s + Number(i.current_charges || 0), 0);
+    const totalCollected = payments
+      .filter(
+        (p) =>
+          p.status === 'completed' &&
+          p.payment_date >= startDate &&
+          p.payment_date <= endDate &&
+          filterCust(p.customer_id)
+      )
+      .reduce((s, p) => s + Number(p.amount || 0), 0);
+    const totalExpenses = expenses
+      .filter((ex) => ex.status === 'active' && ex.expense_date >= startDate && ex.expense_date <= endDate)
+      .reduce((s, ex) => s + Number(ex.amount || 0), 0);
+    const latestCustomerInvoices = getLatestInvoicesByCustomer(invoices).filter((i) =>
+      filterCust(i.customer_id)
+    );
+    const totalOutstanding = latestCustomerInvoices
+      .filter((i) => Number(i.remaining_balance) > 0)
+      .reduce((s, i) => s + Number(i.remaining_balance || 0), 0);
+    const netProfit = totalMealRevenue - totalExpenses;
+
+    return {
+      totalMealRevenue,
+      totalBilled,
+      totalCollected,
+      totalExpenses,
+      totalOutstanding,
+      netProfit,
+    };
+  }, [entries, invoices, payments, expenses, customerId, startDate, endDate]);
 
   const reportData = useMemo((): { columns: string[]; rows: (string | number)[][] } => {
     const filterCust = (cid: string) => customerId === 'all' || cid === customerId;
@@ -182,8 +226,8 @@ export function ReportsPage() {
     }
 
     if (reportType === 'outstanding_balance') {
-      const filtered = invoices.filter(
-        (i) => i.status !== 'revised' && Number(i.remaining_balance) > 0 && filterCust(i.customer_id)
+      const filtered = getLatestInvoicesByCustomer(invoices).filter(
+        (i) => Number(i.remaining_balance) > 0 && filterCust(i.customer_id)
       );
       return {
         columns: ['Customer', 'Phone', 'Invoice #', 'Period End', 'Remaining Balance'],
@@ -233,8 +277,52 @@ export function ReportsPage() {
       <div>
         <h1 className="font-serif text-2xl font-bold text-forest">Reports & Exports</h1>
         <p className="text-sm text-ink-muted">
-          Generate printable PDF, Excel (.xlsx), and CSV business reports.
+          Overall business totals at a glance, plus printable PDF, Excel (.xlsx), and CSV reports.
         </p>
+      </div>
+
+      {/* Top Overall Numbers Summary Headers */}
+      <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-6">
+        <div className="rounded-2xl border border-ivory-200 bg-white p-3.5 shadow-card">
+          <div className="text-[11px] font-medium text-ink-muted">Meal Revenue</div>
+          <div className="mt-1 text-base font-bold text-forest sm:text-lg">
+            {formatCurrency(overallNumbers.totalMealRevenue)}
+          </div>
+        </div>
+        <div className="rounded-2xl border border-ivory-200 bg-white p-3.5 shadow-card">
+          <div className="text-[11px] font-medium text-ink-muted">Total Billed</div>
+          <div className="mt-1 text-base font-bold text-forest sm:text-lg">
+            {formatCurrency(overallNumbers.totalBilled)}
+          </div>
+        </div>
+        <div className="rounded-2xl border border-ivory-200 bg-white p-3.5 shadow-card">
+          <div className="text-[11px] font-medium text-ink-muted">Collected</div>
+          <div className="mt-1 text-base font-bold text-status-success sm:text-lg">
+            {formatCurrency(overallNumbers.totalCollected)}
+          </div>
+        </div>
+        <div className="rounded-2xl border border-ivory-200 bg-white p-3.5 shadow-card">
+          <div className="text-[11px] font-medium text-ink-muted">Expenses</div>
+          <div className="mt-1 text-base font-bold text-terracotta sm:text-lg">
+            {formatCurrency(overallNumbers.totalExpenses)}
+          </div>
+        </div>
+        <div className="rounded-2xl border border-ivory-200 bg-white p-3.5 shadow-card">
+          <div className="text-[11px] font-medium text-ink-muted">Outstanding</div>
+          <div className="mt-1 text-base font-bold text-terracotta sm:text-lg">
+            {formatCurrency(overallNumbers.totalOutstanding)}
+          </div>
+        </div>
+        <div className="rounded-2xl border border-ivory-200 bg-white p-3.5 shadow-card">
+          <div className="text-[11px] font-medium text-ink-muted">Net Profit</div>
+          <div
+            className={`mt-1 text-base font-bold sm:text-lg ${
+              overallNumbers.netProfit >= 0 ? 'text-status-success' : 'text-status-error'
+            }`}
+          >
+            {formatCurrency(overallNumbers.netProfit)}
+          </div>
+        </div>
       </div>
 
       {/* Controls */}

@@ -7,9 +7,7 @@ import {
   ClipboardList,
   CalendarOff,
   FileText,
-  CreditCard,
   Receipt,
-  TrendingUp,
   BarChart3,
   LineChart as LineChartIcon,
   Settings,
@@ -35,9 +33,7 @@ const NAV_ITEMS = [
   { to: '/daily-meals', label: 'Daily Meal Entry', icon: ClipboardList },
   { to: '/holidays', label: 'Holiday Management', icon: CalendarOff },
   { to: '/billing', label: 'Monthly Billing', icon: FileText },
-  { to: '/payments', label: 'Payments', icon: CreditCard },
-  { to: '/expenses', label: 'Expenses', icon: Receipt },
-  { to: '/profit-loss', label: 'Profit & Loss', icon: TrendingUp },
+  { to: '/expenses', label: 'Expenses & P&L', icon: Receipt },
   { to: '/analytics', label: 'Analytics', icon: LineChartIcon },
   { to: '/reports', label: 'Reports', icon: BarChart3 },
   { to: '/settings', label: 'Settings', icon: Settings },
@@ -68,7 +64,7 @@ export function AppLayout() {
   return (
     <div className="flex min-h-[100dvh] w-full overflow-x-clip bg-ivory text-ink">
       {/* Desktop Sidebar */}
-      <aside className="no-print hidden w-64 shrink-0 flex-col border-r border-forest-800/20 bg-forest text-white dark:border-[#272730] dark:bg-[#0D0D10] lg:sticky lg:top-0 lg:flex lg:h-screen">
+      <aside className="no-print hidden w-64 shrink-0 flex-col border-r border-forest-800/20 bg-forest/95 text-white backdrop-blur-xl dark:border-white/10 dark:bg-[#0B0B0F]/85 lg:sticky lg:top-0 lg:flex lg:h-screen">
         <div className="border-b border-white/10 px-5 py-5">
           <BrandLogo logoUrl={settings?.logo_url} darkBg />
         </div>
@@ -110,7 +106,7 @@ export function AppLayout() {
       {mobileOpen && (
         <div className="fixed inset-0 z-50 flex lg:hidden">
           <div className="fixed inset-0 bg-black/50 backdrop-blur-sm" onClick={() => setMobileOpen(false)} />
-          <aside className="safe-top safe-bottom relative z-10 flex w-72 max-w-[85vw] flex-col bg-forest text-white shadow-elevated dark:border-r dark:border-[#272730] dark:bg-[#0D0D10]">
+          <aside className="safe-top safe-bottom relative z-10 flex w-72 max-w-[85vw] flex-col bg-forest/95 text-white shadow-elevated backdrop-blur-xl dark:border-r dark:border-white/10 dark:bg-[#0B0B0F]/90">
             <div className="flex items-center justify-between border-b border-white/10 px-4 py-4">
               <BrandLogo logoUrl={settings?.logo_url} darkBg />
               <button
@@ -165,7 +161,7 @@ export function AppLayout() {
       {/* Main Content */}
       <div className="flex min-w-0 flex-1 flex-col">
         {/* Top Header */}
-        <header className="no-print safe-top sticky top-0 z-30 flex items-center justify-between border-b border-ivory-200 bg-white/95 px-3 py-2.5 backdrop-blur-sm dark:bg-[#121216]/95 sm:px-4 lg:px-8 lg:py-3">
+        <header className="no-print safe-top sticky top-0 z-30 flex items-center justify-between border-b border-ivory-200 bg-white/80 px-3 py-2.5 backdrop-blur-xl dark:border-white/10 dark:bg-[#0E0E13]/80 sm:px-4 lg:px-8 lg:py-3">
           <div className="flex min-w-0 items-center gap-2.5">
             <button
               onClick={() => setMobileOpen(true)}
@@ -284,7 +280,7 @@ export function AppLayout() {
         {/* Native-Style Mobile Bottom Tab Bar */}
         <nav
           aria-label="Mobile quick navigation"
-          className="no-print safe-bottom fixed inset-x-0 bottom-0 z-40 border-t border-ivory-200 bg-white/95 backdrop-blur-md dark:bg-[#121216]/95 lg:hidden"
+          className="no-print safe-bottom fixed inset-x-0 bottom-0 z-40 border-t border-ivory-200 bg-white/80 backdrop-blur-xl dark:border-white/10 dark:bg-[#0E0E13]/85 lg:hidden"
         >
           <div className="grid grid-cols-5">
             {MOBILE_BOTTOM_TABS.map((tab) => {

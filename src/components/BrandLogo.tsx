@@ -7,25 +7,15 @@ interface BrandLogoProps {
 }
 
 export function BrandLogo({ logoUrl, compact = false, darkBg = false }: BrandLogoProps) {
+  const src = logoUrl || '/logo.png';
+
   return (
     <div className="flex items-center gap-3">
-      {logoUrl ? (
-        <img
-          src={logoUrl}
-          alt="Maha Amritham"
-          className="h-10 w-10 rounded-xl object-cover border border-gold/40 bg-white"
-        />
-      ) : (
-        <div
-          className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-xl font-serif text-lg font-bold tracking-tight shadow-sm ${
-            darkBg
-              ? 'bg-gold text-forest-800'
-              : 'bg-forest text-gold border border-gold/40'
-          }`}
-        >
-          MA
-        </div>
-      )}
+      <img
+        src={src}
+        alt="Maha Amritham"
+        className="h-10 w-10 shrink-0 rounded-xl border border-gold/40 bg-[#F8F3E9] object-cover shadow-sm"
+      />
       {!compact && (
         <div className="min-w-0">
           <div

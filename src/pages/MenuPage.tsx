@@ -14,7 +14,18 @@ import {
   seedDefaultFoodCategories,
 } from '@/services/api';
 import { formatCurrency } from '@/lib/calculations';
-import type { FoodCategory, FoodItem, FoodPriceHistory, MealTiming } from '@/types/database';
+import type { DayOfWeek, FoodCategory, FoodItem, FoodPriceHistory, MealTiming } from '@/types/database';
+
+const DAYS_OF_WEEK: Array<{ id: DayOfWeek; label: string }> = [
+  { id: 'mon', label: 'Mon' },
+  { id: 'tue', label: 'Tue' },
+  { id: 'wed', label: 'Wed' },
+  { id: 'thu', label: 'Thu' },
+  { id: 'fri', label: 'Fri' },
+  { id: 'sat', label: 'Sat' },
+  { id: 'sun', label: 'Sun' },
+];
+const ALL_DAYS: DayOfWeek[] = DAYS_OF_WEEK.map((d) => d.id);
 
 const foodSchema = z.object({
   name: z.string().trim().min(2, 'Food name is required'),
@@ -34,10 +45,12 @@ export function MenuPage() {
   const [categories, setCategories] = useState<FoodCategory[]>([]);
   const [search, setSearch] = useState('');
   const [catFilter, setCatFilter] = useState('all');
+  const [dayFilter, setDayFilter] = useState<'all' | DayOfWeek>('all');
 
   const [modalOpen, setModalOpen] = useState(false);
   const [editingItem, setEditingItem] = useState<FoodItem | null>(null);
   const [selectedTimings, setSelectedTimings] = useState<MealTiming[]>(['breakfast']);
+  const [selectedDays, setSelectedDays] = useState<DayOfWeek[]>(ALL_DAYS);
   const [newCategoryName, setNewCategoryName] = useState('');
   const [creatingCategory, setCreatingCategory] = useState(false);
   const [submitError, setSubmitError] = useState<string | null>(null);
@@ -94,6 +107,7 @@ export function MenuPage() {
     setSubmitError(null);
     setNewCategoryName('');
     setSelectedTimings(['breakfast']);
+    setSelectedDays(ALL_DAYS);
     reset({
       name: '',
       category_id: categories[0]?.id || '',
@@ -111,6 +125,7 @@ export function MenuPage() {
     setSubmitError(null);
     setNewCategoryName('');
     setSelectedTimings(item.meal_timings?.length ? item.meal_timings : ['breakfast']);
+    setSelectedDays(item.scheduled_days?.length ? item.scheduled_days : ALL_DAYS);
     reset({
       name: item.name,
       category_id: item.category_id,
@@ -168,10 +183,22 @@ export function MenuPage() {
     );
   };
 
+  const toggleDay = (day: DayOfWeek) => {
+    setSelectedDays((prev) =>
+      prev.includes(day) ? prev.filter((d) => d !== day) : [...prev, day]
+    );
+  };
+
   const onSubmit = async (values: FoodFormValues) => {
     setSubmitError(null);
     if (selectedTimings.length === 0) {
       const msg = 'Select at least one meal timing.';
+      setSubmitError(msg);
+      toast.error(msg);
+      return;
+    }
+    if (selectedDays.length === 0) {
+      const msg = 'Select at least one day (Mon–Sun).';
       setSubmitError(msg);
       toast.error(msg);
       return;
@@ -182,6 +209,7 @@ export function MenuPage() {
           name: values.name,
           category_id: values.category_id,
           meal_timings: selectedTimings,
+          scheduled_days: selectedDays,
           price: values.price,
           unit: values.unit,
           is_available: values.is_available,
@@ -214,13 +242,17 @@ export function MenuPage() {
   const filtered = useMemo(() => {
     return items.filter((it) => {
       if (catFilter !== 'all' && it.category_id !== catFilter) return false;
+      if (dayFilter !== 'all') {
+        const itemDays = it.scheduled_days?.length ? it.scheduled_days : ALL_DAYS;
+        if (!itemDays.includes(dayFilter)) return false;
+      }
       if (search.trim()) {
         const q = search.toLowerCase();
         return it.name.toLowerCase().includes(q) || it.food_code.toLowerCase().includes(q);
       }
       return true;
     });
-  }, [items, search, catFilter]);
+  }, [items, search, catFilter, dayFilter]);
 
   return (
     <div className="space-y-6">
@@ -275,6 +307,35 @@ export function MenuPage() {
         </select>
       </div>
 
+      {/* Day of Week Filter */}
+      <div className="no-scrollbar flex items-center gap-1.5 overflow-x-auto pb-1">
+        <button
+          type="button"
+          onClick={() => setDayFilter('all')}
+          className={`shrink-0 rounded-xl px-3 py-1.5 text-xs font-semibold ${
+            dayFilter === 'all'
+              ? 'bg-forest text-white'
+              : 'border border-ivory-200 bg-white text-ink-muted hover:text-forest'
+          }`}
+        >
+          All Days
+        </button>
+        {DAYS_OF_WEEK.map((d) => (
+          <button
+            type="button"
+            key={d.id}
+            onClick={() => setDayFilter(d.id)}
+            className={`shrink-0 rounded-xl px-3 py-1.5 text-xs font-semibold ${
+              dayFilter === d.id
+                ? 'bg-forest text-white'
+                : 'border border-ivory-200 bg-white text-ink-muted hover:text-forest'
+            }`}
+          >
+            {d.label}
+          </button>
+        ))}
+      </div>
+
       {/* Menu Grid */}
       {filtered.length === 0 ? (
         <div className="rounded-2xl border border-ivory-200 bg-white p-8 text-center text-sm text-ink-muted shadow-card">
@@ -323,6 +384,17 @@ export function MenuPage() {
                   }`}
                 >
                   {item.is_available ? 'Available' : 'Inactive'}
+                </span>
+              </div>
+
+              <div className="mt-2 text-[11px] text-ink-muted">
+                Days:{' '}
+                <span className="font-medium text-ink">
+                  {!item.scheduled_days || item.scheduled_days.length === 7
+                    ? 'All Days (Mon–Sun)'
+                    : DAYS_OF_WEEK.filter((d) => item.scheduled_days?.includes(d.id))
+                        .map((d) => d.label)
+                        .join(', ')}
                 </span>
               </div>
 
@@ -467,6 +539,37 @@ export function MenuPage() {
                       }`}
                     >
                       {t}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              <div>
+                <div className="mb-1.5 flex items-center justify-between">
+                  <label className="text-xs font-medium text-ink">Served On Days (Mon–Sun) *</label>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setSelectedDays(selectedDays.length === 7 ? [] : ALL_DAYS)
+                    }
+                    className="text-[11px] font-semibold text-forest hover:underline"
+                  >
+                    {selectedDays.length === 7 ? 'Clear All' : 'Select All Days'}
+                  </button>
+                </div>
+                <div className="grid grid-cols-7 gap-1.5">
+                  {DAYS_OF_WEEK.map((d) => (
+                    <button
+                      type="button"
+                      key={d.id}
+                      onClick={() => toggleDay(d.id)}
+                      className={`rounded-xl py-2 text-xs font-semibold ${
+                        selectedDays.includes(d.id)
+                          ? 'bg-forest text-white'
+                          : 'border border-ivory-200 bg-ivory-50 text-ink-muted'
+                      }`}
+                    >
+                      {d.label}
                     </button>
                   ))}
                 </div>

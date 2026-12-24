@@ -7,6 +7,7 @@ import {
   calculateProfitAndLoss,
   validatePaymentAmount,
   checkHolidayConflict,
+  getLatestInvoicesByCustomer,
 } from './calculations';
 
 describe('Maha Amritham Centralized Calculations', () => {
@@ -95,5 +96,19 @@ describe('Maha Amritham Centralized Calculations', () => {
     ];
     expect(checkHolidayConflict(holidays, '2026-12-10', 'full_day').hasConflict).toBe(true);
     expect(checkHolidayConflict(holidays, '2026-12-10', 'lunch').hasConflict).toBe(false);
+  });
+
+  it('picks only the latest non-revised invoice per customer to avoid double-counting carried balances', () => {
+    const latest = getLatestInvoicesByCustomer([
+      { customer_id: 'c1', billing_year: 2026, billing_month: 11, status: 'finalized', remaining_balance: 500 },
+      { customer_id: 'c1', billing_year: 2026, billing_month: 12, status: 'finalized', remaining_balance: 800 },
+      { customer_id: 'c2', billing_year: 2026, billing_month: 12, status: 'paid', remaining_balance: -200 },
+      { customer_id: 'c2', billing_year: 2027, billing_month: 1, status: 'revised', remaining_balance: 999 },
+    ]);
+    expect(latest).toHaveLength(2);
+    const c1 = latest.find((i) => i.customer_id === 'c1');
+    const c2 = latest.find((i) => i.customer_id === 'c2');
+    expect(c1?.remaining_balance).toBe(800);
+    expect(c2?.remaining_balance).toBe(-200);
   });
 });

@@ -2,6 +2,8 @@ export type UserRole = 'owner' | 'admin' | 'staff';
 
 export type MealTiming = 'breakfast' | 'lunch' | 'dinner';
 
+export type DayOfWeek = 'mon' | 'tue' | 'wed' | 'thu' | 'fri' | 'sat' | 'sun';
+
 export type MealSessionStatus = 'not_started' | 'draft' | 'saved' | 'closed';
 
 export type HolidayType = 'full_day' | 'breakfast' | 'lunch' | 'dinner';
@@ -52,10 +54,20 @@ export interface FoodItem {
   category_id: string;
   food_categories?: FoodCategory;
   meal_timings: MealTiming[];
+  scheduled_days?: DayOfWeek[];
   price: number;
   unit: string;
   is_available: boolean;
   description: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface DailyMenuOverride {
+  id: string;
+  override_date: string;
+  meal_timing: MealTiming;
+  food_item_ids: string[];
   created_at: string;
   updated_at: string;
 }
@@ -235,17 +247,4 @@ export interface BusinessSettings {
   invoice_prefix: string;
   high_quantity_warning_threshold: number;
   accounting_basis: 'accrual' | 'cash';
-}
-
-export interface AuditLog {
-  id: string;
-  entity_type: string;
-  entity_id: string | null;
-  action: string;
-  actor_id: string | null;
-  actor_email: string | null;
-  old_data: Record<string, unknown> | null;
-  new_data: Record<string, unknown> | null;
-  reason: string | null;
-  created_at: string;
 }

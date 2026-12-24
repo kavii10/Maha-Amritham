@@ -1,17 +1,36 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { format } from 'date-fns';
 import { toast } from 'sonner';
-import { FileText, Download, Printer, Share2, Search, Eye, X, CreditCard } from 'lucide-react';
+import {
+  FileText,
+  Download,
+  Printer,
+  Share2,
+  Search,
+  Eye,
+  X,
+  CreditCard,
+  Edit2,
+  RotateCcw,
+  Users,
+  IndianRupee,
+  CheckCircle2,
+  Clock,
+} from 'lucide-react';
 import { useAuth } from '@/contexts/AuthContext';
 import {
   fetchCustomers,
   fetchMonthlyInvoices,
+  fetchPayments,
   generateMonthlyInvoiceForCustomer,
   recordCustomerPayment,
+  reversePayment,
+  updateCustomerPayment,
 } from '@/services/api';
 import { formatCurrency, validatePaymentAmount } from '@/lib/calculations';
-import { generateInvoicePDF } from '@/lib/exportUtils';
-import type { Customer, MonthlyInvoice, PaymentMethod } from '@/types/database';
+import { generateInvoicePDF, generatePaymentReceiptPDF } from '@/lib/exportUtils';
+import type { Customer, MonthlyInvoice, Payment, PaymentMethod } from '@/types/database';
+import { ConfirmDialog } from '@/components/ui/ConfirmDialog';
 
 export function BillingPage() {
   const { isConfigured, settings } = useAuth();
@@ -21,31 +40,35 @@ export function BillingPage() {
 
   const [customers, setCustomers] = useState<Customer[]>([]);
   const [invoices, setInvoices] = useState<MonthlyInvoice[]>([]);
+  const [payments, setPayments] = useState<Payment[]>([]);
   const [generating, setGenerating] = useState(false);
 
   const [search, setSearch] = useState('');
   const [statusFilter, setStatusFilter] = useState<'all' | 'paid' | 'partially_paid' | 'finalized'>('all');
   const [previewInvoice, setPreviewInvoice] = useState<MonthlyInvoice | null>(null);
 
-  // Quick Add Payment Modal State
+  // Add / Edit Payment Modal State
   const [paymentTarget, setPaymentTarget] = useState<MonthlyInvoice | null>(null);
+  const [editingPayment, setEditingPayment] = useState<Payment | null>(null);
   const [payAmount, setPayAmount] = useState('');
   const [payDate, setPayDate] = useState(format(new Date(), 'yyyy-MM-dd'));
   const [payMethod, setPayMethod] = useState<PaymentMethod>('upi');
   const [payTxRef, setPayTxRef] = useState('');
-  const [payIsAdvance, setPayIsAdvance] = useState(false);
   const [payNotes, setPayNotes] = useState('');
   const [savingPayment, setSavingPayment] = useState(false);
+  const [reverseTarget, setReverseTarget] = useState<Payment | null>(null);
 
   const loadBilling = async () => {
     if (!isConfigured) return;
     try {
-      const [custs, invs] = await Promise.all([
+      const [custs, invs, pays] = await Promise.all([
         fetchCustomers(),
         fetchMonthlyInvoices(year, month),
+        fetchPayments(),
       ]);
       setCustomers(custs);
       setInvoices(invs);
+      setPayments(pays);
     } catch (err) {
       toast.error(err instanceof Error ? err.message : 'Failed to load billing data');
     }
@@ -54,6 +77,28 @@ export function BillingPage() {
   useEffect(() => {
     loadBilling();
   }, [isConfigured, year, month]);
+
+  // Top Header Totals
+  const summaryStats = useMemo(() => {
+    const activeCustomersCount = customers.filter((c) => c.status === 'active').length;
+    const expectedRevenue = invoices.reduce((sum, inv) => sum + Number(inv.current_charges || 0), 0);
+    const collected = invoices.reduce((sum, inv) => sum + Number(inv.payments_allocated || 0), 0);
+    const outstanding = invoices
+      .filter((inv) => Number(inv.remaining_balance || 0) > 0)
+      .reduce((sum, inv) => sum + Number(inv.remaining_balance || 0), 0);
+
+    return {
+      activeCustomersCount,
+      expectedRevenue,
+      collected,
+      outstanding,
+    };
+  }, [customers, invoices]);
+
+  const customerPayments = useMemo(() => {
+    if (!paymentTarget) return [];
+    return payments.filter((p) => p.customer_id === paymentTarget.customer_id);
+  }, [payments, paymentTarget]);
 
   const handleGenerateAllBills = async () => {
     const activeCusts = customers.filter((c) => c.status === 'active');
@@ -90,11 +135,30 @@ export function BillingPage() {
   const openPaymentModal = (inv: MonthlyInvoice) => {
     const due = Number(inv.remaining_balance || 0);
     setPaymentTarget(inv);
+    setEditingPayment(null);
     setPayAmount(due > 0 ? String(due) : '');
     setPayDate(format(new Date(), 'yyyy-MM-dd'));
     setPayMethod('upi');
     setPayTxRef('');
-    setPayIsAdvance(due <= 0);
+    setPayNotes('');
+  };
+
+  const startEditPayment = (p: Payment) => {
+    setEditingPayment(p);
+    setPayAmount(String(p.amount));
+    setPayDate(p.payment_date);
+    setPayMethod(p.payment_method);
+    setPayTxRef(p.transaction_ref || '');
+    setPayNotes(p.notes || '');
+  };
+
+  const cancelEditPayment = () => {
+    setEditingPayment(null);
+    const due = Number(paymentTarget?.remaining_balance || 0);
+    setPayAmount(due > 0 ? String(due) : '');
+    setPayDate(format(new Date(), 'yyyy-MM-dd'));
+    setPayMethod('upi');
+    setPayTxRef('');
     setPayNotes('');
   };
 
@@ -102,32 +166,60 @@ export function BillingPage() {
     e.preventDefault();
     if (!paymentTarget) return;
     const numericAmount = Number(payAmount);
-    const outstanding = Number(paymentTarget.remaining_balance || 0);
-    const check = validatePaymentAmount(numericAmount, outstanding, payIsAdvance);
+    const outstanding = Math.max(0, Number(paymentTarget.remaining_balance || 0));
+    const check = validatePaymentAmount(numericAmount, outstanding, true);
     if (!check.valid) {
       toast.error(check.error);
       return;
     }
     setSavingPayment(true);
     try {
-      await recordCustomerPayment({
-        customer_id: paymentTarget.customer_id,
-        payment_date: payDate,
-        amount: numericAmount,
-        payment_method: payMethod,
-        transaction_ref: payTxRef || undefined,
-        idempotency_key: `${paymentTarget.customer_id}-${payDate}-${numericAmount}-${Date.now()}`,
-        is_advance: payIsAdvance,
-        invoice_id: paymentTarget.id,
-        notes: payNotes || undefined,
-      });
-      toast.success(`Payment recorded for ${paymentTarget.customers?.full_name || 'customer'}.`);
+      if (editingPayment) {
+        await updateCustomerPayment(editingPayment.id, paymentTarget.customer_id, {
+          amount: numericAmount,
+          payment_date: payDate,
+          payment_method: payMethod,
+          transaction_ref: payTxRef || null,
+          notes: payNotes || null,
+        });
+        toast.success('Payment updated and bills recalculated.');
+      } else {
+        await recordCustomerPayment({
+          customer_id: paymentTarget.customer_id,
+          payment_date: payDate,
+          amount: numericAmount,
+          payment_method: payMethod,
+          transaction_ref: payTxRef || undefined,
+          idempotency_key: `${paymentTarget.customer_id}-${payDate}-${numericAmount}-${Date.now()}`,
+          is_advance: numericAmount > outstanding,
+          invoice_id: paymentTarget.id,
+          notes: payNotes || undefined,
+        });
+        toast.success(
+          numericAmount > outstanding
+            ? `Payment recorded for ${paymentTarget.customers?.full_name || 'customer'} (excess saved as advance credit).`
+            : `Payment recorded for ${paymentTarget.customers?.full_name || 'customer'}.`
+        );
+      }
+      setEditingPayment(null);
       setPaymentTarget(null);
       await loadBilling();
     } catch (err) {
-      toast.error(err instanceof Error ? err.message : 'Failed to record payment');
+      toast.error(err instanceof Error ? err.message : 'Failed to save payment');
     } finally {
       setSavingPayment(false);
+    }
+  };
+
+  const handleReversePayment = async () => {
+    if (!reverseTarget) return;
+    try {
+      await reversePayment(reverseTarget, 'Reversed by owner');
+      toast.success('Payment reversed and bill balance recalculated.');
+      setReverseTarget(null);
+      await loadBilling();
+    } catch {
+      toast.error('Failed to reverse payment');
     }
   };
 
@@ -178,9 +270,9 @@ export function BillingPage() {
     <div className="space-y-6">
       <div className="flex flex-col justify-between gap-4 sm:flex-row sm:items-center">
         <div>
-          <h1 className="font-serif text-2xl font-bold text-forest">Monthly Billing</h1>
+          <h1 className="font-serif text-2xl font-bold text-forest">Monthly Billing & Payments</h1>
           <p className="text-sm text-ink-muted">
-            Automatically calculated from saved daily meal entries with historical price snapshots.
+            Automatically calculated from saved daily meal entries with FIFO payment & advance tracking.
           </p>
         </div>
 
@@ -209,6 +301,49 @@ export function BillingPage() {
           >
             <FileText className="h-4 w-4" /> {generating ? 'Generating...' : 'Generate Bill'}
           </button>
+        </div>
+      </div>
+
+      {/* Top 4 Summary Header Cards */}
+      <div className="grid grid-cols-2 gap-3 sm:gap-4 xl:grid-cols-4">
+        <div className="rounded-2xl border border-ivory-200 bg-white p-4 shadow-card">
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-xs font-medium text-ink-muted">Total Active Customers</span>
+            <Users className="h-4 w-4 text-forest" />
+          </div>
+          <div className="mt-2 text-xl font-bold text-forest sm:text-2xl">
+            {summaryStats.activeCustomersCount}
+          </div>
+        </div>
+
+        <div className="rounded-2xl border border-ivory-200 bg-white p-4 shadow-card">
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-xs font-medium text-ink-muted">Expected Revenue</span>
+            <IndianRupee className="h-4 w-4 text-forest" />
+          </div>
+          <div className="mt-2 text-xl font-bold text-forest sm:text-2xl">
+            {formatCurrency(summaryStats.expectedRevenue)}
+          </div>
+        </div>
+
+        <div className="rounded-2xl border border-ivory-200 bg-white p-4 shadow-card">
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-xs font-medium text-ink-muted">Collected</span>
+            <CheckCircle2 className="h-4 w-4 text-status-success" />
+          </div>
+          <div className="mt-2 text-xl font-bold text-status-success sm:text-2xl">
+            {formatCurrency(summaryStats.collected)}
+          </div>
+        </div>
+
+        <div className="rounded-2xl border border-ivory-200 bg-white p-4 shadow-card">
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-xs font-medium text-ink-muted">Outstanding</span>
+            <Clock className="h-4 w-4 text-terracotta" />
+          </div>
+          <div className="mt-2 text-xl font-bold text-terracotta sm:text-2xl">
+            {formatCurrency(summaryStats.outstanding)}
+          </div>
         </div>
       </div>
 
@@ -290,9 +425,15 @@ export function BillingPage() {
                   </div>
                 </div>
                 <div>
-                  <div className="text-[10px] text-ink-muted">Due</div>
-                  <div className="font-bold text-terracotta">
-                    {formatCurrency(inv.remaining_balance)}
+                  <div className="text-[10px] text-ink-muted">
+                    {Number(inv.remaining_balance) < 0 ? 'Advance' : 'Due'}
+                  </div>
+                  <div
+                    className={`font-bold ${
+                      Number(inv.remaining_balance) < 0 ? 'text-status-success' : 'text-terracotta'
+                    }`}
+                  >
+                    {formatCurrency(Math.abs(Number(inv.remaining_balance)))}
                   </div>
                 </div>
               </div>
@@ -301,7 +442,7 @@ export function BillingPage() {
                   onClick={() => openPaymentModal(inv)}
                   className="inline-flex items-center justify-center gap-1 rounded-xl bg-forest px-2 py-2 text-[11px] font-semibold text-white hover:bg-forest-700"
                 >
-                  <CreditCard className="h-3.5 w-3.5" /> Pay
+                  <CreditCard className="h-3.5 w-3.5" /> Pay / Edit
                 </button>
                 <button
                   onClick={() => setPreviewInvoice(inv)}
@@ -362,8 +503,14 @@ export function BillingPage() {
                     <td className="px-4 py-3 text-right font-medium">{formatCurrency(inv.current_charges)}</td>
                     <td className="px-4 py-3 text-right text-ink-muted">{formatCurrency(inv.previous_balance)}</td>
                     <td className="px-4 py-3 text-right text-status-success">{formatCurrency(inv.payments_allocated)}</td>
-                    <td className="px-4 py-3 text-right font-bold text-terracotta">
-                      {formatCurrency(inv.remaining_balance)}
+                    <td
+                      className={`px-4 py-3 text-right font-bold ${
+                        Number(inv.remaining_balance) < 0 ? 'text-status-success' : 'text-terracotta'
+                      }`}
+                    >
+                      {Number(inv.remaining_balance) < 0
+                        ? `Adv ${formatCurrency(Math.abs(Number(inv.remaining_balance)))}`
+                        : formatCurrency(inv.remaining_balance)}
                     </td>
                     <td className="px-4 py-3">
                       <span
@@ -383,9 +530,9 @@ export function BillingPage() {
                         <button
                           onClick={() => openPaymentModal(inv)}
                           className="inline-flex items-center gap-1 rounded-lg bg-forest px-2.5 py-1 text-xs font-semibold text-white hover:bg-forest-700"
-                          title="Add Payment"
+                          title="Add or Edit Payment"
                         >
-                          <CreditCard className="h-3.5 w-3.5" /> Add Payment
+                          <CreditCard className="h-3.5 w-3.5" /> Pay / Edit
                         </button>
                         <button
                           onClick={() => setPreviewInvoice(inv)}
@@ -418,27 +565,48 @@ export function BillingPage() {
         </div>
       </div>
 
-      {/* Quick Add Payment Modal */}
+      {/* Add / Edit Payment Modal */}
       {paymentTarget && (
         <div className="fixed inset-0 z-50 flex items-center justify-center overflow-y-auto bg-black/50 p-4 backdrop-blur-sm">
-          <div className="my-auto max-h-[90dvh] w-full max-w-md overflow-y-auto rounded-2xl bg-white p-6 shadow-elevated">
+          <div className="my-auto max-h-[90dvh] w-full max-w-lg overflow-y-auto rounded-2xl bg-white p-6 shadow-elevated">
             <div className="flex items-center justify-between border-b border-ivory-200 pb-3">
               <div>
                 <h2 className="flex items-center gap-2 font-serif text-lg font-bold text-forest">
-                  <CreditCard className="h-5 w-5" /> Add Payment
+                  <CreditCard className="h-5 w-5" />
+                  {editingPayment ? 'Edit Payment' : 'Add Payment'}
                 </h2>
                 <p className="text-xs text-ink-muted">
                   {paymentTarget.customers?.full_name} • {paymentTarget.invoice_number}
                 </p>
               </div>
-              <button onClick={() => setPaymentTarget(null)} className="rounded-lg p-1 hover:bg-ivory">
+              <button
+                onClick={() => {
+                  setEditingPayment(null);
+                  setPaymentTarget(null);
+                }}
+                className="rounded-lg p-1 hover:bg-ivory"
+              >
                 <X className="h-5 w-5" />
               </button>
             </div>
 
             <form onSubmit={handleSavePayment} className="mt-4 space-y-3.5">
               <div className="rounded-xl bg-gold-50 px-3 py-2 text-xs text-terracotta">
-                Remaining Balance Due: <strong>{formatCurrency(paymentTarget.remaining_balance)}</strong>
+                {Number(paymentTarget.remaining_balance) < 0 ? (
+                  <>
+                    Current Advance Credit:{' '}
+                    <strong className="text-status-success">
+                      {formatCurrency(Math.abs(Number(paymentTarget.remaining_balance)))}
+                    </strong>
+                  </>
+                ) : (
+                  <>
+                    Remaining Balance Due: <strong>{formatCurrency(paymentTarget.remaining_balance)}</strong>
+                  </>
+                )}
+                <div className="mt-0.5 text-[11px] text-ink-muted">
+                  Previous unpaid months are settled first; any extra amount is saved as advance credit.
+                </div>
               </div>
 
               <div className="grid grid-cols-2 gap-3">
@@ -492,16 +660,6 @@ export function BillingPage() {
                 </div>
               </div>
 
-              <label className="flex items-center gap-2 text-xs">
-                <input
-                  type="checkbox"
-                  checked={payIsAdvance}
-                  onChange={(e) => setPayIsAdvance(e.target.checked)}
-                  className="h-4 w-4 accent-forest"
-                />
-                <span>Record as Advance Payment (allows exceeding balance)</span>
-              </label>
-
               <div>
                 <label className="mb-1 block text-xs font-medium">Notes</label>
                 <input
@@ -512,23 +670,97 @@ export function BillingPage() {
                 />
               </div>
 
-              <div className="flex justify-end gap-3 pt-2">
-                <button
-                  type="button"
-                  onClick={() => setPaymentTarget(null)}
-                  className="rounded-xl border border-ivory-200 px-4 py-2 text-sm font-medium"
-                >
-                  Cancel
-                </button>
+              <div className="flex justify-end gap-3 pt-1">
+                {editingPayment ? (
+                  <button
+                    type="button"
+                    onClick={cancelEditPayment}
+                    className="rounded-xl border border-ivory-200 px-4 py-2 text-sm font-medium"
+                  >
+                    Cancel Edit
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() => setPaymentTarget(null)}
+                    className="rounded-xl border border-ivory-200 px-4 py-2 text-sm font-medium"
+                  >
+                    Close
+                  </button>
+                )}
                 <button
                   type="submit"
                   disabled={savingPayment}
                   className="rounded-xl bg-forest px-5 py-2 text-sm font-semibold text-white hover:bg-forest-700 disabled:opacity-50"
                 >
-                  {savingPayment ? 'Saving...' : 'Save Payment'}
+                  {savingPayment ? 'Saving...' : editingPayment ? 'Update Payment' : 'Save Payment'}
                 </button>
               </div>
             </form>
+
+            {/* Recorded Payments History for this Customer (Edit / Reverse / Receipt) */}
+            <div className="mt-6 border-t border-ivory-200 pt-4">
+              <h3 className="mb-2 text-xs font-semibold uppercase tracking-wider text-ink-muted">
+                Payment History ({customerPayments.length})
+              </h3>
+              {customerPayments.length === 0 ? (
+                <p className="text-xs text-ink-muted">No payments recorded for this customer yet.</p>
+              ) : (
+                <div className="max-h-52 space-y-2 overflow-y-auto">
+                  {customerPayments.map((p) => (
+                    <div
+                      key={p.id}
+                      className={`flex items-center justify-between gap-2 rounded-xl border border-ivory-200 bg-ivory-50 p-2.5 text-xs ${
+                        p.status === 'reversed' ? 'opacity-50' : ''
+                      }`}
+                    >
+                      <div className="min-w-0">
+                        <div className="font-semibold text-ink">
+                          {formatCurrency(p.amount)}{' '}
+                          <span className="font-normal uppercase text-ink-muted">
+                            • {p.payment_method.replace('_', ' ')}
+                          </span>
+                        </div>
+                        <div className="text-[11px] text-ink-muted">
+                          {p.payment_date} • {p.receipt_number}
+                          {p.status === 'reversed' ? ' (REVERSED)' : ''}
+                        </div>
+                      </div>
+                      <div className="flex shrink-0 items-center gap-1">
+                        <button
+                          type="button"
+                          onClick={() => void generatePaymentReceiptPDF(p, settings)}
+                          className="rounded-lg p-1.5 text-forest hover:bg-white"
+                          title="Receipt PDF"
+                        >
+                          <Download className="h-3.5 w-3.5" />
+                        </button>
+                        {p.status === 'completed' && (
+                          <>
+                            <button
+                              type="button"
+                              onClick={() => startEditPayment(p)}
+                              className="inline-flex items-center gap-1 rounded-lg bg-gold-50 px-2 py-1 text-[11px] font-semibold text-gold-600 hover:bg-gold-100"
+                              title="Edit Payment"
+                            >
+                              <Edit2 className="h-3 w-3" /> Edit
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setReverseTarget(p)}
+                              className="rounded-lg p-1.5 text-terracotta hover:bg-terracotta-50"
+                              title="Reverse Payment"
+                            >
+                              <RotateCcw className="h-3.5 w-3.5" />
+                            </button>
+                          </>
+                        )}
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
           </div>
         </div>
       )}
@@ -628,14 +860,30 @@ export function BillingPage() {
                   <span>-{formatCurrency(previewInvoice.payments_allocated)}</span>
                 </div>
                 <div className="flex justify-between border-t border-ivory-200 pt-2 text-base font-bold text-terracotta">
-                  <span>Remaining Balance Due</span>
-                  <span>{formatCurrency(previewInvoice.remaining_balance)}</span>
+                  <span>
+                    {Number(previewInvoice.remaining_balance) < 0 ? 'Advance Credit' : 'Remaining Balance Due'}
+                  </span>
+                  <span className={Number(previewInvoice.remaining_balance) < 0 ? 'text-status-success' : ''}>
+                    {formatCurrency(Math.abs(Number(previewInvoice.remaining_balance)))}
+                  </span>
                 </div>
               </div>
             </div>
           </div>
         </div>
       )}
+
+      <ConfirmDialog
+        open={Boolean(reverseTarget)}
+        title="Reverse Payment Record?"
+        description={`This will mark receipt ${reverseTarget?.receipt_number} (${formatCurrency(
+          reverseTarget?.amount || 0
+        )}) as reversed without deleting history, and recalculate the customer's bills.`}
+        confirmLabel="Reverse Payment"
+        variant="danger"
+        onConfirm={handleReversePayment}
+        onCancel={() => setReverseTarget(null)}
+      />
     </div>
   );
 }
