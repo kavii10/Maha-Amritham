@@ -875,13 +875,12 @@ export async function updateCustomerPayment(
   return data;
 }
 
-export async function reversePayment(payment: Payment, reason: string): Promise<void> {
+export async function reversePayment(payment: Payment, _reason: string): Promise<void> {
   const sb = requireSupabase();
 
-  const { error } = await sb
-    .from('payments')
-    .update({ status: 'reversed', notes: `${payment.notes || ''} [Reversed: ${reason}]`.trim() })
-    .eq('id', payment.id);
+  await sb.from('payment_allocations').delete().eq('payment_id', payment.id);
+
+  const { error } = await sb.from('payments').delete().eq('id', payment.id);
   if (error) throw error;
 
   await syncCustomerInvoicesAndCredits(payment.customer_id);
@@ -967,7 +966,7 @@ export async function saveExpense(
 
 export async function reverseExpense(expenseId: string, _reason: string): Promise<void> {
   const sb = requireSupabase();
-  const { error } = await sb.from('expenses').update({ status: 'reversed' }).eq('id', expenseId);
+  const { error } = await sb.from('expenses').delete().eq('id', expenseId);
   if (error) throw error;
 }
 

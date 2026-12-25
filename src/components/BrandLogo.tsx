@@ -14,7 +14,7 @@ export function BrandLogo({ logoUrl, compact = false, darkBg = false }: BrandLog
       <img
         src={src}
         alt="Maha Amritham"
-        className="h-10 w-10 shrink-0 rounded-xl border border-gold/40 bg-[#F8F3E9] object-cover shadow-sm"
+        className="h-11 w-11 shrink-0 rounded-xl object-contain"
       />
       {!compact && (
         <div className="min-w-0">

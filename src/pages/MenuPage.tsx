@@ -6,7 +6,6 @@ import { toast } from 'sonner';
 import { Plus, Search, History, Edit2, X, ShieldCheck } from 'lucide-react';
 import { useAuth } from '@/contexts/AuthContext';
 import {
-  createFoodCategory,
   fetchFoodCategories,
   fetchFoodItems,
   fetchFoodPriceHistory,
@@ -29,7 +28,6 @@ const ALL_DAYS: DayOfWeek[] = DAYS_OF_WEEK.map((d) => d.id);
 
 const foodSchema = z.object({
   name: z.string().trim().min(2, 'Food name is required'),
-  category_id: z.string().min(1, 'Category is required'),
   price: z.coerce.number().min(0, 'Price cannot be negative'),
   unit: z.string().trim().min(1, 'Unit is required (e.g. set, plate, meal)'),
   is_available: z.boolean(),
@@ -50,9 +48,7 @@ export function MenuPage() {
   const [modalOpen, setModalOpen] = useState(false);
   const [editingItem, setEditingItem] = useState<FoodItem | null>(null);
   const [selectedTimings, setSelectedTimings] = useState<MealTiming[]>(['breakfast']);
-  const [selectedDays, setSelectedDays] = useState<DayOfWeek[]>(ALL_DAYS);
-  const [newCategoryName, setNewCategoryName] = useState('');
-  const [creatingCategory, setCreatingCategory] = useState(false);
+  const [selectedDays, setSelectedDays] = useState<DayOfWeek[]>([]);
   const [submitError, setSubmitError] = useState<string | null>(null);
 
   const [historyItem, setHistoryItem] = useState<FoodItem | null>(null);
@@ -62,14 +58,11 @@ export function MenuPage() {
     register,
     handleSubmit,
     reset,
-    watch,
-    setValue,
     formState: { errors, isSubmitting },
   } = useForm<FoodFormValues>({
     resolver: zodResolver(foodSchema),
     defaultValues: {
       name: '',
-      category_id: '',
       price: 40,
       unit: 'set',
       is_available: true,
@@ -77,8 +70,6 @@ export function MenuPage() {
       price_change_reason: '',
     },
   });
-
-  const selectedCategoryId = watch('category_id');
 
   const loadMenu = async () => {
     if (!isConfigured) return;
@@ -95,22 +86,13 @@ export function MenuPage() {
     loadMenu();
   }, [isConfigured]);
 
-  // Keep category_id synced if categories arrive while the Add modal is open
-  useEffect(() => {
-    if (modalOpen && !selectedCategoryId && categories.length > 0) {
-      setValue('category_id', editingItem?.category_id || categories[0].id, { shouldValidate: true });
-    }
-  }, [modalOpen, categories, selectedCategoryId, editingItem, setValue]);
-
   const openAdd = () => {
     setEditingItem(null);
     setSubmitError(null);
-    setNewCategoryName('');
     setSelectedTimings(['breakfast']);
-    setSelectedDays(ALL_DAYS);
+    setSelectedDays([]);
     reset({
       name: '',
-      category_id: categories[0]?.id || '',
       price: 40,
       unit: 'set',
       is_available: true,
@@ -123,12 +105,10 @@ export function MenuPage() {
   const openEdit = (item: FoodItem) => {
     setEditingItem(item);
     setSubmitError(null);
-    setNewCategoryName('');
     setSelectedTimings(item.meal_timings?.length ? item.meal_timings : ['breakfast']);
-    setSelectedDays(item.scheduled_days?.length ? item.scheduled_days : ALL_DAYS);
+    setSelectedDays(item.scheduled_days?.length ? item.scheduled_days : []);
     reset({
       name: item.name,
-      category_id: item.category_id,
       price: item.price,
       unit: item.unit,
       is_available: item.is_available,
@@ -136,45 +116,6 @@ export function MenuPage() {
       price_change_reason: '',
     });
     setModalOpen(true);
-  };
-
-  const handleCreateCategory = async () => {
-    const clean = newCategoryName.trim();
-    if (!clean) return;
-    setCreatingCategory(true);
-    setSubmitError(null);
-    try {
-      const created = await createFoodCategory(clean);
-      setCategories((prev) => [...prev, created]);
-      setValue('category_id', created.id, { shouldValidate: true });
-      setNewCategoryName('');
-      toast.success(`Category "${created.name}" added`);
-    } catch (err) {
-      const msg = err instanceof Error ? err.message : 'Failed to create category';
-      setSubmitError(msg);
-      toast.error(msg);
-    } finally {
-      setCreatingCategory(false);
-    }
-  };
-
-  const handleSeedDefaultCategories = async () => {
-    setCreatingCategory(true);
-    setSubmitError(null);
-    try {
-      const seeded = await seedDefaultFoodCategories();
-      setCategories(seeded);
-      if (seeded.length > 0) {
-        setValue('category_id', seeded[0].id, { shouldValidate: true });
-      }
-      toast.success('Default food categories loaded');
-    } catch (err) {
-      const msg = err instanceof Error ? err.message : 'Failed to load default categories';
-      setSubmitError(msg);
-      toast.error(msg);
-    } finally {
-      setCreatingCategory(false);
-    }
   };
 
   const toggleTiming = (timing: MealTiming) => {
@@ -204,10 +145,19 @@ export function MenuPage() {
       return;
     }
     try {
+      let resolvedCategoryId = editingItem?.category_id || categories[0]?.id;
+      if (!resolvedCategoryId) {
+        const seeded = await seedDefaultFoodCategories();
+        setCategories(seeded);
+        resolvedCategoryId = seeded[0]?.id;
+      }
+      if (!resolvedCategoryId) {
+        throw new Error('Could not resolve default food category.');
+      }
       await saveFoodItem(
         {
           name: values.name,
-          category_id: values.category_id,
+          category_id: resolvedCategoryId,
           meal_timings: selectedTimings,
           scheduled_days: selectedDays,
           price: values.price,
@@ -437,68 +387,14 @@ export function MenuPage() {
                 </div>
               )}
 
-              <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-                <div>
-                  <label className="mb-1 block text-xs font-medium text-ink">Food Name *</label>
-                  <input
-                    {...register('name')}
-                    placeholder="e.g., Idly"
-                    className="w-full rounded-xl border border-ivory-200 bg-white px-3 py-2 text-sm focus:border-forest focus:outline-none"
-                  />
-                  {errors.name && <p className="mt-1 text-xs text-status-error">{errors.name.message}</p>}
-                </div>
-                <div>
-                  <label className="mb-1 block text-xs font-medium text-ink">Category *</label>
-                  <select
-                    value={selectedCategoryId || ''}
-                    onChange={(e) => setValue('category_id', e.target.value, { shouldValidate: true })}
-                    className="w-full rounded-xl border border-ivory-200 bg-white px-3 py-2 text-sm text-ink focus:border-forest focus:outline-none"
-                  >
-                    <option value="">-- Select Category --</option>
-                    {categories.map((c) => (
-                      <option key={c.id} value={c.id}>
-                        {c.name}
-                      </option>
-                    ))}
-                  </select>
-                  {errors.category_id && (
-                    <p className="mt-1 text-xs text-status-error">{errors.category_id.message}</p>
-                  )}
-                </div>
-              </div>
-
-              {/* Inline Add Category / Load Defaults helper */}
-              <div className="space-y-2 rounded-xl bg-ivory-50 p-2.5">
-                {categories.length === 0 && (
-                  <div className="flex items-center justify-between gap-2 text-xs text-terracotta">
-                    <span>No categories loaded yet.</span>
-                    <button
-                      type="button"
-                      disabled={creatingCategory}
-                      onClick={handleSeedDefaultCategories}
-                      className="rounded-lg bg-gold px-2.5 py-1 text-xs font-semibold text-forest-800 hover:bg-gold-600 hover:text-white disabled:opacity-50"
-                    >
-                      Load Default Categories
-                    </button>
-                  </div>
-                )}
-                <div className="flex items-center gap-2">
-                  <input
-                    type="text"
-                    value={newCategoryName}
-                    onChange={(e) => setNewCategoryName(e.target.value)}
-                    placeholder="Or add a new category (e.g. Tiffin)..."
-                    className="flex-1 rounded-lg border border-ivory-200 bg-white px-2.5 py-1.5 text-xs focus:border-forest focus:outline-none"
-                  />
-                  <button
-                    type="button"
-                    disabled={creatingCategory || !newCategoryName.trim()}
-                    onClick={handleCreateCategory}
-                    className="rounded-lg bg-forest px-3 py-1.5 text-xs font-semibold text-white hover:bg-forest-700 disabled:opacity-50"
-                  >
-                    {creatingCategory ? '...' : 'Add'}
-                  </button>
-                </div>
+              <div>
+                <label className="mb-1 block text-xs font-medium text-ink">Food Name *</label>
+                <input
+                  {...register('name')}
+                  placeholder="e.g., Idly"
+                  className="w-full rounded-xl border border-ivory-200 bg-white px-3 py-2 text-sm focus:border-forest focus:outline-none"
+                />
+                {errors.name && <p className="mt-1 text-xs text-status-error">{errors.name.message}</p>}
               </div>
 
               <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">

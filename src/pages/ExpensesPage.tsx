@@ -1,7 +1,7 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { format, startOfMonth, endOfMonth, startOfYear, endOfYear } from 'date-fns';
 import { toast } from 'sonner';
-import { Plus, Search, Download, Trash2, Upload, X, Info, TrendingUp, Wallet, Receipt } from 'lucide-react';
+import { Plus, Search, Download, Trash2, X, Info, TrendingUp, Wallet, Receipt } from 'lucide-react';
 import {
   ResponsiveContainer,
   BarChart,
@@ -14,14 +14,12 @@ import {
 } from 'recharts';
 import { useAuth } from '@/contexts/AuthContext';
 import {
-  createExpenseCategory,
   fetchDailyEntriesRange,
   fetchExpenseCategories,
   fetchExpenses,
   fetchPayments,
   reverseExpense,
   saveExpense,
-  uploadReceiptFile,
 } from '@/services/api';
 import { calculateProfitAndLoss, formatCurrency, roundMoney } from '@/lib/calculations';
 import { exportToExcel } from '@/lib/exportUtils';
@@ -44,10 +42,7 @@ export function ExpensesPage() {
   const [amount, setAmount] = useState('');
   const [expenseDate, setExpenseDate] = useState(format(new Date(), 'yyyy-MM-dd'));
   const [method, setMethod] = useState<PaymentMethod>('cash');
-  const [vendor, setVendor] = useState('');
   const [description, setDescription] = useState('');
-  const [receiptFile, setReceiptFile] = useState<File | null>(null);
-  const [newCategoryName, setNewCategoryName] = useState('');
   const [saving, setSaving] = useState(false);
   const [reverseTarget, setReverseTarget] = useState<Expense | null>(null);
 
@@ -96,48 +91,29 @@ export function ExpensesPage() {
     loadData();
   }, [isConfigured, startDate, endDate]);
 
-  const handleCreateCategory = async () => {
-    if (!newCategoryName.trim()) return;
-    try {
-      const created = await createExpenseCategory(newCategoryName.trim());
-      setCategories((prev) => [...prev, created]);
-      setCategoryId(created.id);
-      setNewCategoryName('');
-      toast.success(`Category "${created.name}" created.`);
-    } catch (err) {
-      toast.error(err instanceof Error ? err.message : 'Failed to create category');
-    }
-  };
-
   const handleSaveExpense = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!categoryId) {
-      toast.error('Please select or add an expense category.');
+      toast.error('Please select an expense category.');
       return;
     }
     setSaving(true);
     try {
-      let receiptUrl: string | null = null;
-      if (receiptFile) {
-        receiptUrl = await uploadReceiptFile(receiptFile);
-      }
       await saveExpense({
         title,
         category_id: categoryId,
         amount: Number(amount),
         expense_date: expenseDate,
         payment_method: method,
-        vendor_name: vendor || null,
+        vendor_name: null,
         description: description || null,
-        receipt_url: receiptUrl,
+        receipt_url: null,
       });
       toast.success('Expense recorded.');
       setModalOpen(false);
       setTitle('');
       setAmount('');
-      setVendor('');
       setDescription('');
-      setReceiptFile(null);
       await loadData();
     } catch (err) {
       toast.error(err instanceof Error ? err.message : 'Failed to save expense');
@@ -149,24 +125,22 @@ export function ExpensesPage() {
   const handleReverse = async () => {
     if (!reverseTarget) return;
     try {
-      await reverseExpense(reverseTarget.id, 'Reversed by owner');
-      toast.success('Expense reversed with audit log.');
+      await reverseExpense(reverseTarget.id, 'Removed by owner');
+      toast.success('Expense removed.');
       setReverseTarget(null);
       await loadData();
     } catch {
-      toast.error('Failed to reverse expense');
+      toast.error('Failed to remove expense');
     }
   };
 
   const filtered = useMemo(() => {
     return expenses.filter((ex) => {
+      if (ex.status === 'reversed') return false;
       if (catFilter !== 'all' && ex.category_id !== catFilter) return false;
       if (search.trim()) {
         const q = search.toLowerCase();
-        return (
-          ex.title.toLowerCase().includes(q) ||
-          (ex.vendor_name || '').toLowerCase().includes(q)
-        );
+        return ex.title.toLowerCase().includes(q);
       }
       return true;
     });
@@ -350,7 +324,7 @@ export function ExpensesPage() {
                 type="text"
                 value={search}
                 onChange={(e) => setSearch(e.target.value)}
-                placeholder="Search by title or vendor..."
+                placeholder="Search by title..."
                 className="w-full rounded-xl border border-ivory-200 bg-ivory-50 py-2 pl-10 pr-4 text-sm"
               />
             </div>
@@ -667,23 +641,6 @@ export function ExpensesPage() {
                 </div>
               </div>
 
-              <div className="flex items-center gap-2 rounded-xl bg-ivory-50 p-2.5">
-                <input
-                  type="text"
-                  value={newCategoryName}
-                  onChange={(e) => setNewCategoryName(e.target.value)}
-                  placeholder="Or add custom category..."
-                  className="flex-1 rounded-lg border border-ivory-200 bg-white px-2.5 py-1.5 text-xs"
-                />
-                <button
-                  type="button"
-                  onClick={handleCreateCategory}
-                  className="rounded-lg bg-forest px-3 py-1.5 text-xs font-semibold text-white"
-                >
-                  Add
-                </button>
-              </div>
-
               <div className="grid grid-cols-2 gap-3">
                 <div>
                   <label className="mb-1 block text-xs font-medium">Date *</label>
@@ -711,16 +668,6 @@ export function ExpensesPage() {
               </div>
 
               <div>
-                <label className="mb-1 block text-xs font-medium">Vendor Name</label>
-                <input
-                  type="text"
-                  value={vendor}
-                  onChange={(e) => setVendor(e.target.value)}
-                  className="w-full rounded-xl border border-ivory-200 px-3 py-2 text-sm"
-                />
-              </div>
-
-              <div>
                 <label className="mb-1 block text-xs font-medium">Description</label>
                 <input
                   type="text"
@@ -728,20 +675,6 @@ export function ExpensesPage() {
                   onChange={(e) => setDescription(e.target.value)}
                   className="w-full rounded-xl border border-ivory-200 px-3 py-2 text-sm"
                 />
-              </div>
-
-              <div>
-                <label className="mb-1 block text-xs font-medium">Receipt Photo (Supabase Storage)</label>
-                <label className="flex cursor-pointer items-center gap-2 rounded-xl border border-dashed border-ivory-200 bg-ivory-50 px-3 py-2.5 text-xs text-ink-muted hover:bg-ivory">
-                  <Upload className="h-4 w-4 text-forest" />
-                  <span>{receiptFile ? receiptFile.name : 'Upload receipt image or PDF'}</span>
-                  <input
-                    type="file"
-                    accept="image/*,.pdf"
-                    className="hidden"
-                    onChange={(e) => setReceiptFile(e.target.files?.[0] || null)}
-                  />
-                </label>
               </div>
 
               <div className="flex justify-end gap-3 pt-2">
@@ -767,11 +700,11 @@ export function ExpensesPage() {
 
       <ConfirmDialog
         open={Boolean(reverseTarget)}
-        title="Reverse Expense Entry?"
-        description={`This marks "${reverseTarget?.title}" (${formatCurrency(
+        title="Remove Expense Entry?"
+        description={`This will permanently remove "${reverseTarget?.title}" (${formatCurrency(
           reverseTarget?.amount || 0
-        )}) as reversed in the audit log.`}
-        confirmLabel="Reverse Expense"
+        )}).`}
+        confirmLabel="Remove Expense"
         variant="danger"
         onConfirm={handleReverse}
         onCancel={() => setReverseTarget(null)}

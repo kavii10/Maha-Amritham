@@ -36,7 +36,7 @@ export function ConfirmDialog({
       : 'bg-forest hover:bg-forest-700 text-white';
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center overflow-y-auto bg-black/50 p-4 backdrop-blur-sm">
+    <div className="fixed inset-0 z-[70] flex items-center justify-center overflow-y-auto bg-black/50 p-4 backdrop-blur-sm">
       <div className="my-auto max-h-[90dvh] w-full max-w-md overflow-y-auto rounded-2xl border border-ivory-200 bg-white p-6 shadow-elevated">
         <div className="flex items-start justify-between gap-3">
           <div className="flex items-center gap-3">

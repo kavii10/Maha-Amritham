@@ -20,7 +20,6 @@ import { ConfirmDialog } from '@/components/ui/ConfirmDialog';
 const customerSchema = z.object({
   full_name: z.string().trim().min(2, 'Full name is required'),
   phone: z.string().trim().optional().nullable(),
-  alternate_phone: z.string().trim().optional().nullable(),
   address: z.string().trim().optional().nullable(),
   joining_date: z.string().optional(),
   status: z.enum(['active', 'inactive']),
@@ -87,7 +86,6 @@ export function CustomersPage() {
     reset({
       full_name: '',
       phone: '',
-      alternate_phone: '',
       address: '',
       joining_date: format(new Date(), 'yyyy-MM-dd'),
       status: 'active',
@@ -101,9 +99,8 @@ export function CustomersPage() {
     setSubmitError(null);
     reset({
       full_name: c.full_name,
-      phone: c.phone,
-      alternate_phone: c.alternate_phone || '',
-      address: c.address,
+      phone: c.phone || '',
+      address: c.address || '',
       joining_date: c.joining_date,
       status: c.status,
       notes: c.notes || '',
@@ -114,11 +111,11 @@ export function CustomersPage() {
   const onSubmit = async (values: CustomerFormValues) => {
     setSubmitError(null);
     try {
-      await upsertCustomer(
+      const saved = await upsertCustomer(
         {
           full_name: values.full_name,
           phone: values.phone || '',
-          alternate_phone: values.alternate_phone || null,
+          alternate_phone: null,
           address: values.address || '',
           joining_date: values.joining_date || format(new Date(), 'yyyy-MM-dd'),
           status: values.status,
@@ -126,6 +123,9 @@ export function CustomersPage() {
         },
         editingCustomer?.id
       );
+      if (profileCustomer && editingCustomer && profileCustomer.id === saved.id) {
+        setProfileCustomer(saved);
+      }
       toast.success(editingCustomer ? 'Customer updated' : 'Customer added');
       setModalOpen(false);
       await loadCustomers();
@@ -392,7 +392,7 @@ export function CustomersPage() {
 
       {/* Add/Edit Modal */}
       {modalOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center overflow-y-auto bg-black/50 p-4 backdrop-blur-sm">
+        <div className="fixed inset-0 z-[60] flex items-center justify-center overflow-y-auto bg-black/50 p-4 backdrop-blur-sm">
           <div className="my-auto max-h-[90dvh] w-full max-w-lg overflow-y-auto rounded-2xl bg-white p-6 shadow-elevated">
             <div className="flex items-center justify-between border-b border-ivory-200 pb-3">
               <h2 className="font-serif text-xl font-bold text-forest">
@@ -415,7 +415,6 @@ export function CustomersPage() {
                   <label className="mb-1 block text-xs font-medium text-ink">Full Name *</label>
                   <input
                     {...register('full_name')}
-                    placeholder="e.g., Lakshmi Narayanan"
                     className="w-full rounded-xl border border-ivory-200 bg-white px-3 py-2 text-sm focus:border-forest focus:outline-none"
                   />
                   {errors.full_name && <p className="mt-1 text-xs text-status-error">{errors.full_name.message}</p>}
@@ -425,30 +424,22 @@ export function CustomersPage() {
                   <input
                     type="tel"
                     {...register('phone')}
-                    placeholder="Optional"
                     className="w-full rounded-xl border border-ivory-200 bg-white px-3 py-2 text-sm focus:border-forest focus:outline-none"
                   />
                   {errors.phone && <p className="mt-1 text-xs text-status-error">{errors.phone.message}</p>}
                 </div>
-                <div>
-                  <label className="mb-1 block text-xs font-medium text-ink">Alternate Phone</label>
-                  <input
-                    type="tel"
-                    {...register('alternate_phone')}
-                    className="w-full rounded-xl border border-ivory-200 bg-white px-3 py-2 text-sm focus:border-forest focus:outline-none"
-                  />
-                </div>
-                <div>
-                  <label className="mb-1 block text-xs font-medium text-ink">Joining Date</label>
-                  <input
-                    type="date"
-                    {...register('joining_date')}
-                    className="w-full rounded-xl border border-ivory-200 bg-white px-3 py-2 text-sm focus:border-forest focus:outline-none"
-                  />
-                  {errors.joining_date && (
-                    <p className="mt-1 text-xs text-status-error">{errors.joining_date.message}</p>
-                  )}
-                </div>
+              </div>
+
+              <div>
+                <label className="mb-1 block text-xs font-medium text-ink">Joining Date</label>
+                <input
+                  type="date"
+                  {...register('joining_date')}
+                  className="w-full rounded-xl border border-ivory-200 bg-white px-3 py-2 text-sm focus:border-forest focus:outline-none"
+                />
+                {errors.joining_date && (
+                  <p className="mt-1 text-xs text-status-error">{errors.joining_date.message}</p>
+                )}
               </div>
 
               <div>
@@ -456,7 +447,6 @@ export function CustomersPage() {
                 <textarea
                   rows={2}
                   {...register('address')}
-                  placeholder="Optional (door no, street, area)"
                   className="w-full rounded-xl border border-ivory-200 bg-white px-3 py-2 text-sm focus:border-forest focus:outline-none"
                 />
                 {errors.address && <p className="mt-1 text-xs text-status-error">{errors.address.message}</p>}

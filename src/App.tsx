@@ -89,21 +89,22 @@ export function App() {
       <AuthProvider>
         {showSplash && (
           <div
-            className={`fixed inset-0 z-[100] flex flex-col items-center justify-center bg-[#F8F3E9] px-6 text-center transition-opacity duration-300 dark:bg-[#070709] ${
+            className={`fixed inset-0 z-[100] flex flex-col items-center justify-center bg-[#F6F0E4] px-6 text-center transition-opacity duration-300 dark:bg-[#070709] ${
               splashFading ? 'pointer-events-none opacity-0' : 'opacity-100'
             }`}
           >
-            <div className="flex flex-col items-center gap-4">
+            <div className="relative flex flex-col items-center gap-5">
+              <div className="pointer-events-none absolute -top-6 h-64 w-64 rounded-full bg-gold/15 blur-3xl dark:bg-emerald-400/10 sm:h-80 sm:w-80" />
               <img
                 src="/logo.png"
                 alt="Maha Amritham"
-                className="h-36 w-36 rounded-3xl border border-gold/40 bg-[#F8F3E9] object-contain p-1 shadow-elevated sm:h-44 sm:w-44"
+                className="relative h-60 w-60 object-contain drop-shadow-md sm:h-72 sm:w-72"
               />
-              <div>
-                <h1 className="font-serif text-3xl font-bold tracking-tight text-forest">
+              <div className="relative">
+                <h1 className="font-serif text-3xl font-bold tracking-tight text-forest sm:text-4xl">
                   Maha Amritham
                 </h1>
-                <p className="mt-1 text-xs font-medium text-ink-muted sm:text-sm">
+                <p className="mt-1.5 text-xs font-medium text-ink-muted sm:text-sm">
                   Nutritious Veg Meals for Our Elders
                 </p>
               </div>

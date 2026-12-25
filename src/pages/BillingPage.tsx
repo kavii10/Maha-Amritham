@@ -97,7 +97,7 @@ export function BillingPage() {
 
   const customerPayments = useMemo(() => {
     if (!paymentTarget) return [];
-    return payments.filter((p) => p.customer_id === paymentTarget.customer_id);
+    return payments.filter((p) => p.customer_id === paymentTarget.customer_id && p.status !== 'reversed');
   }, [payments, paymentTarget]);
 
   const handleGenerateAllBills = async () => {
@@ -214,12 +214,12 @@ export function BillingPage() {
   const handleReversePayment = async () => {
     if (!reverseTarget) return;
     try {
-      await reversePayment(reverseTarget, 'Reversed by owner');
-      toast.success('Payment reversed and bill balance recalculated.');
+      await reversePayment(reverseTarget, 'Removed by owner');
+      toast.success('Payment removed and bill balance recalculated.');
       setReverseTarget(null);
       await loadBilling();
     } catch {
-      toast.error('Failed to reverse payment');
+      toast.error('Failed to remove payment');
     }
   };
 
@@ -875,11 +875,11 @@ export function BillingPage() {
 
       <ConfirmDialog
         open={Boolean(reverseTarget)}
-        title="Reverse Payment Record?"
-        description={`This will mark receipt ${reverseTarget?.receipt_number} (${formatCurrency(
+        title="Remove Payment Record?"
+        description={`This will remove receipt ${reverseTarget?.receipt_number} (${formatCurrency(
           reverseTarget?.amount || 0
-        )}) as reversed without deleting history, and recalculate the customer's bills.`}
-        confirmLabel="Reverse Payment"
+        )}) and recalculate the customer's bills.`}
+        confirmLabel="Remove Payment"
         variant="danger"
         onConfirm={handleReversePayment}
         onCancel={() => setReverseTarget(null)}
