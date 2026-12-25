@@ -3,18 +3,39 @@ import { useForm } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { z } from 'zod';
 import { toast } from 'sonner';
-import { Plus, Search, UserX, UserCheck, Edit2, X, Phone, MapPin, ChevronRight, Trash2 } from 'lucide-react';
+import {
+  Plus,
+  Search,
+  UserX,
+  UserCheck,
+  Edit2,
+  X,
+  Phone,
+  MapPin,
+  ChevronRight,
+  Trash2,
+  CreditCard,
+  Eye,
+  Download,
+  Share2,
+  Printer,
+  RotateCcw,
+} from 'lucide-react';
 import { format } from 'date-fns';
 import { useAuth } from '@/contexts/AuthContext';
 import {
   deleteCustomer,
   fetchCustomerHistory,
   fetchCustomers,
+  recordCustomerPayment,
+  reversePayment,
   toggleCustomerStatus,
+  updateCustomerPayment,
   upsertCustomer,
 } from '@/services/api';
-import { formatCurrency, getLatestInvoicesByCustomer } from '@/lib/calculations';
-import type { Customer, DailyEntry, MealTiming, MonthlyInvoice, Payment } from '@/types/database';
+import { formatCurrency, getLatestInvoicesByCustomer, validatePaymentAmount } from '@/lib/calculations';
+import { generateInvoicePDF, generatePaymentReceiptPDF } from '@/lib/exportUtils';
+import type { Customer, DailyEntry, MealTiming, MonthlyInvoice, Payment, PaymentMethod } from '@/types/database';
 import { ConfirmDialog } from '@/components/ui/ConfirmDialog';
 
 const customerSchema = z.object({
@@ -29,7 +50,7 @@ const customerSchema = z.object({
 type CustomerFormValues = z.infer<typeof customerSchema>;
 
 export function CustomersPage() {
-  const { isConfigured } = useAuth();
+  const { isConfigured, settings } = useAuth();
   const [customers, setCustomers] = useState<Customer[]>([]);
   const [loading, setLoading] = useState(false);
   const [search, setSearch] = useState('');
@@ -49,6 +70,19 @@ export function CustomersPage() {
   const [profileEntries, setProfileEntries] = useState<DailyEntry[]>([]);
   const [profileInvoices, setProfileInvoices] = useState<MonthlyInvoice[]>([]);
   const [profilePayments, setProfilePayments] = useState<Payment[]>([]);
+
+  // Profile Billing / Payment Modals
+  const [previewInvoice, setPreviewInvoice] = useState<MonthlyInvoice | null>(null);
+  const [paymentModalOpen, setPaymentModalOpen] = useState(false);
+  const [paymentInvoiceContext, setPaymentInvoiceContext] = useState<MonthlyInvoice | null>(null);
+  const [editingPayment, setEditingPayment] = useState<Payment | null>(null);
+  const [payAmount, setPayAmount] = useState('');
+  const [payDate, setPayDate] = useState(format(new Date(), 'yyyy-MM-dd'));
+  const [payMethod, setPayMethod] = useState<PaymentMethod>('upi');
+  const [payTxRef, setPayTxRef] = useState('');
+  const [payNotes, setPayNotes] = useState('');
+  const [savingPayment, setSavingPayment] = useState(false);
+  const [reverseTarget, setReverseTarget] = useState<Payment | null>(null);
 
   const {
     register,
@@ -238,6 +272,141 @@ export function CustomersPage() {
       ordersCount: activeEntries.length,
     };
   }, [profileEntries, profileInvoices, profilePayments]);
+
+  const latestProfileInvoice = useMemo(() => {
+    const latest = getLatestInvoicesByCustomer(profileInvoices)[0];
+    if (!latest || !profileCustomer) return null;
+    return { ...latest, customers: profileCustomer };
+  }, [profileInvoices, profileCustomer]);
+
+  const activeProfilePayments = useMemo(
+    () => profilePayments.filter((p) => p.status !== 'reversed'),
+    [profilePayments]
+  );
+
+  const openPaymentModal = (inv?: MonthlyInvoice | null) => {
+    const targetInv = inv ?? latestProfileInvoice;
+    const due = targetInv ? Number(targetInv.remaining_balance || 0) : 0;
+    setPaymentInvoiceContext(targetInv);
+    setEditingPayment(null);
+    setPayAmount(due > 0 ? String(due) : '');
+    setPayDate(format(new Date(), 'yyyy-MM-dd'));
+    setPayMethod('upi');
+    setPayTxRef('');
+    setPayNotes('');
+    setPaymentModalOpen(true);
+  };
+
+  const startEditPayment = (p: Payment) => {
+    setEditingPayment(p);
+    setPayAmount(String(p.amount));
+    setPayDate(p.payment_date);
+    setPayMethod(p.payment_method);
+    setPayTxRef(p.transaction_ref || '');
+    setPayNotes(p.notes || '');
+    setPaymentModalOpen(true);
+  };
+
+  const cancelEditPayment = () => {
+    setEditingPayment(null);
+    const due = paymentInvoiceContext ? Number(paymentInvoiceContext.remaining_balance || 0) : 0;
+    setPayAmount(due > 0 ? String(due) : '');
+    setPayDate(format(new Date(), 'yyyy-MM-dd'));
+    setPayMethod('upi');
+    setPayTxRef('');
+    setPayNotes('');
+  };
+
+  const handleSavePayment = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!profileCustomer) return;
+    const numericAmount = Number(payAmount);
+    const outstanding = Math.max(0, profileSummary.outstanding);
+    const check = validatePaymentAmount(numericAmount, outstanding, true);
+    if (!check.valid) {
+      toast.error(check.error);
+      return;
+    }
+    setSavingPayment(true);
+    try {
+      if (editingPayment) {
+        await updateCustomerPayment(editingPayment.id, profileCustomer.id, {
+          amount: numericAmount,
+          payment_date: payDate,
+          payment_method: payMethod,
+          transaction_ref: payTxRef || null,
+          notes: payNotes || null,
+        });
+        toast.success('Payment updated and bills recalculated.');
+      } else {
+        await recordCustomerPayment({
+          customer_id: profileCustomer.id,
+          payment_date: payDate,
+          amount: numericAmount,
+          payment_method: payMethod,
+          transaction_ref: payTxRef || undefined,
+          idempotency_key: `${profileCustomer.id}-${payDate}-${numericAmount}-${Date.now()}`,
+          is_advance: numericAmount > outstanding,
+          invoice_id: paymentInvoiceContext?.id,
+          notes: payNotes || undefined,
+        });
+        toast.success(
+          numericAmount > outstanding
+            ? `Payment recorded for ${profileCustomer.full_name} (excess saved as advance credit).`
+            : `Payment recorded for ${profileCustomer.full_name}.`
+        );
+      }
+      setEditingPayment(null);
+      setPaymentModalOpen(false);
+      await openProfile(profileCustomer);
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : 'Failed to save payment');
+    } finally {
+      setSavingPayment(false);
+    }
+  };
+
+  const handleReversePayment = async () => {
+    if (!reverseTarget || !profileCustomer) return;
+    try {
+      await reversePayment(reverseTarget, 'Removed by owner');
+      toast.success('Payment removed and bill balance recalculated.');
+      setReverseTarget(null);
+      await openProfile(profileCustomer);
+    } catch {
+      toast.error('Failed to remove payment');
+    }
+  };
+
+  const handleWhatsAppShare = async (inv: MonthlyInvoice) => {
+    const withCust: MonthlyInvoice = { ...inv, customers: inv.customers || profileCustomer || undefined };
+    const monthLabel = format(new Date(withCust.billing_year, withCust.billing_month - 1, 1), 'MMMM yyyy');
+    const message =
+      `*Maha Amritham — Monthly Meal Bill*\n` +
+      `Invoice: ${withCust.invoice_number}\n` +
+      `Customer: ${withCust.customers?.full_name}\n` +
+      `Period: ${monthLabel}\n` +
+      `Breakfast: ${formatCurrency(withCust.breakfast_total)}\n` +
+      `Lunch: ${formatCurrency(withCust.lunch_total)}\n` +
+      `Dinner: ${formatCurrency(withCust.dinner_total)}\n` +
+      `Current Charges: ${formatCurrency(withCust.current_charges)}\n` +
+      `Previous Balance: ${formatCurrency(withCust.previous_balance)}\n` +
+      `Payments Received: ${formatCurrency(withCust.payments_allocated)}\n` +
+      `*Remaining Balance Due: ${formatCurrency(withCust.remaining_balance)}*\n\n` +
+      `Thank you! — Nutritious Veg Meals for Our Elders`;
+
+    if (navigator.share) {
+      try {
+        await navigator.share({ title: `Invoice ${withCust.invoice_number}`, text: message });
+        return;
+      } catch {
+        // fallback to WhatsApp URL
+      }
+    }
+    const phone = (withCust.customers?.phone || '').replace(/\D/g, '');
+    const waUrl = `https://wa.me/${phone}?text=${encodeURIComponent(message)}`;
+    window.open(waUrl, '_blank', 'noopener,noreferrer');
+  };
 
   const filterMealEntries = (timing: MealTiming) =>
     profileEntries.filter((e) => e.meal_timing === timing);
@@ -562,6 +731,45 @@ export function CustomersPage() {
                         </button>
                       </div>
 
+                      {/* Quick Billing & Payment Actions */}
+                      <div className="grid grid-cols-4 gap-2">
+                        <button
+                          type="button"
+                          onClick={() => openPaymentModal(latestProfileInvoice)}
+                          className="inline-flex items-center justify-center gap-1 rounded-xl bg-forest py-2.5 text-[11px] font-semibold text-white hover:bg-forest-700"
+                        >
+                          <CreditCard className="h-3.5 w-3.5" /> Pay / Edit
+                        </button>
+                        <button
+                          type="button"
+                          disabled={!latestProfileInvoice}
+                          onClick={() => latestProfileInvoice && setPreviewInvoice(latestProfileInvoice)}
+                          className="inline-flex items-center justify-center gap-1 rounded-xl bg-forest-50 py-2.5 text-[11px] font-semibold text-forest disabled:opacity-40"
+                        >
+                          <Eye className="h-3.5 w-3.5" /> View Bill
+                        </button>
+                        <button
+                          type="button"
+                          disabled={!latestProfileInvoice}
+                          onClick={() =>
+                            latestProfileInvoice && void generateInvoicePDF(latestProfileInvoice, settings)
+                          }
+                          className="inline-flex items-center justify-center gap-1 rounded-xl bg-gold-50 py-2.5 text-[11px] font-semibold text-gold-600 disabled:opacity-40"
+                        >
+                          <Download className="h-3.5 w-3.5" /> PDF
+                        </button>
+                        <button
+                          type="button"
+                          disabled={!latestProfileInvoice}
+                          onClick={() =>
+                            latestProfileInvoice && void handleWhatsAppShare(latestProfileInvoice)
+                          }
+                          className="inline-flex items-center justify-center gap-1 rounded-xl bg-forest-50 py-2.5 text-[11px] font-semibold text-status-success disabled:opacity-40"
+                        >
+                          <Share2 className="h-3.5 w-3.5" /> Share
+                        </button>
+                      </div>
+
                       {/* Financial Summary Cards */}
                       <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
                         <div className="rounded-2xl border border-ivory-200 bg-ivory-50 p-4">
@@ -667,44 +875,122 @@ export function CustomersPage() {
                   )}
 
                   {profileTab === 'invoices' && (
-                    <div className="space-y-2">
+                    <div className="space-y-3">
                       {profileInvoices.length === 0 ? (
                         <p className="text-sm text-ink-muted">No monthly invoices generated yet.</p>
                       ) : (
-                        profileInvoices.map((inv) => (
-                          <div key={inv.id} className="flex items-center justify-between rounded-xl border border-ivory-200 p-3 text-xs">
-                            <div>
-                              <div className="font-semibold text-forest">{inv.invoice_number}</div>
-                              <div className="text-ink-muted">
-                                {inv.period_start} to {inv.period_end}
+                        profileInvoices.map((inv) => {
+                          const invWithCust: MonthlyInvoice = { ...inv, customers: profileCustomer };
+                          return (
+                            <div key={inv.id} className="rounded-xl border border-ivory-200 p-3 text-xs">
+                              <div className="flex items-center justify-between">
+                                <div>
+                                  <div className="font-semibold text-forest">{inv.invoice_number}</div>
+                                  <div className="text-ink-muted">
+                                    {inv.period_start} to {inv.period_end}
+                                  </div>
+                                </div>
+                                <div className="text-right">
+                                  <div className="font-semibold">{formatCurrency(inv.current_charges)}</div>
+                                  <div
+                                    className={
+                                      Number(inv.remaining_balance) < 0
+                                        ? 'font-semibold text-status-success'
+                                        : 'text-terracotta'
+                                    }
+                                  >
+                                    {Number(inv.remaining_balance) < 0
+                                      ? `Adv ${formatCurrency(Math.abs(Number(inv.remaining_balance)))}`
+                                      : `Due: ${formatCurrency(inv.remaining_balance)}`}
+                                  </div>
+                                </div>
+                              </div>
+                              <div className="mt-2.5 grid grid-cols-4 gap-1.5 border-t border-ivory-100 pt-2.5">
+                                <button
+                                  type="button"
+                                  onClick={() => openPaymentModal(invWithCust)}
+                                  className="inline-flex items-center justify-center gap-1 rounded-lg bg-forest py-1.5 text-[11px] font-semibold text-white hover:bg-forest-700"
+                                >
+                                  <CreditCard className="h-3 w-3" /> Pay / Edit
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => setPreviewInvoice(invWithCust)}
+                                  className="inline-flex items-center justify-center gap-1 rounded-lg bg-forest-50 py-1.5 text-[11px] font-semibold text-forest"
+                                >
+                                  <Eye className="h-3 w-3" /> View
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => void generateInvoicePDF(invWithCust, settings)}
+                                  className="inline-flex items-center justify-center gap-1 rounded-lg bg-gold-50 py-1.5 text-[11px] font-semibold text-gold-600"
+                                >
+                                  <Download className="h-3 w-3" /> PDF
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => void handleWhatsAppShare(invWithCust)}
+                                  className="inline-flex items-center justify-center gap-1 rounded-lg bg-forest-50 py-1.5 text-[11px] font-semibold text-status-success"
+                                >
+                                  <Share2 className="h-3 w-3" /> Share
+                                </button>
                               </div>
                             </div>
-                            <div className="text-right">
-                              <div className="font-semibold">{formatCurrency(inv.current_charges)}</div>
-                              <div className="text-terracotta">Due: {formatCurrency(inv.remaining_balance)}</div>
-                            </div>
-                          </div>
-                        ))
+                          );
+                        })
                       )}
                     </div>
                   )}
 
                   {profileTab === 'payments' && (
                     <div className="space-y-2">
-                      {profilePayments.length === 0 ? (
+                      {activeProfilePayments.length === 0 ? (
                         <p className="text-sm text-ink-muted">No payments recorded yet.</p>
                       ) : (
-                        profilePayments.map((p) => (
-                          <div key={p.id} className="flex items-center justify-between rounded-xl border border-ivory-200 p-3 text-xs">
-                            <div>
-                              <div className="font-semibold">{p.receipt_number}</div>
-                              <div className="text-ink-muted">
-                                {p.payment_date} • {p.payment_method.toUpperCase()}
+                        activeProfilePayments.map((p) => {
+                          const pWithCust: Payment = { ...p, customers: profileCustomer };
+                          return (
+                            <div
+                              key={p.id}
+                              className="flex items-center justify-between gap-2 rounded-xl border border-ivory-200 p-3 text-xs"
+                            >
+                              <div className="min-w-0">
+                                <div className="font-semibold">{p.receipt_number}</div>
+                                <div className="text-ink-muted">
+                                  {p.payment_date} • {p.payment_method.replace('_', ' ').toUpperCase()}
+                                </div>
+                              </div>
+                              <div className="flex shrink-0 items-center gap-1.5">
+                                <span className="mr-1 font-bold text-status-success">
+                                  {formatCurrency(p.amount)}
+                                </span>
+                                <button
+                                  type="button"
+                                  onClick={() => void generatePaymentReceiptPDF(pWithCust, settings)}
+                                  className="rounded-lg p-1.5 text-forest hover:bg-ivory-50"
+                                  title="Receipt PDF"
+                                >
+                                  <Download className="h-3.5 w-3.5" />
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => startEditPayment(pWithCust)}
+                                  className="inline-flex items-center gap-1 rounded-lg bg-gold-50 px-2 py-1 text-[11px] font-semibold text-gold-600"
+                                >
+                                  <Edit2 className="h-3 w-3" /> Edit
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => setReverseTarget(pWithCust)}
+                                  className="rounded-lg p-1.5 text-terracotta hover:bg-terracotta-50"
+                                  title="Remove Payment"
+                                >
+                                  <RotateCcw className="h-3.5 w-3.5" />
+                                </button>
                               </div>
                             </div>
-                            <div className="font-bold text-status-success">{formatCurrency(p.amount)}</div>
-                          </div>
-                        ))
+                          );
+                        })
                       )}
                     </div>
                   )}
@@ -714,6 +1000,322 @@ export function CustomersPage() {
           </div>
         </div>
       )}
+
+      {/* Add / Edit Payment Modal inside Customer Profile */}
+      {paymentModalOpen && profileCustomer && (
+        <div className="fixed inset-0 z-[60] flex items-center justify-center overflow-y-auto bg-black/50 p-4 backdrop-blur-sm">
+          <div className="my-auto max-h-[90dvh] w-full max-w-lg overflow-y-auto rounded-2xl bg-white p-6 shadow-elevated">
+            <div className="flex items-center justify-between border-b border-ivory-200 pb-3">
+              <div>
+                <h2 className="flex items-center gap-2 font-serif text-lg font-bold text-forest">
+                  <CreditCard className="h-5 w-5" />
+                  {editingPayment ? 'Edit Payment' : 'Add Payment'}
+                </h2>
+                <p className="text-xs text-ink-muted">
+                  {profileCustomer.full_name}
+                  {paymentInvoiceContext ? ` • ${paymentInvoiceContext.invoice_number}` : ''}
+                </p>
+              </div>
+              <button
+                onClick={() => {
+                  setEditingPayment(null);
+                  setPaymentModalOpen(false);
+                }}
+                className="rounded-lg p-1 hover:bg-ivory"
+              >
+                <X className="h-5 w-5" />
+              </button>
+            </div>
+
+            <form onSubmit={handleSavePayment} className="mt-4 space-y-3.5">
+              <div className="rounded-xl bg-gold-50 px-3 py-2 text-xs text-terracotta">
+                {profileSummary.outstanding < 0 ? (
+                  <>
+                    Current Advance Credit:{' '}
+                    <strong className="text-status-success">
+                      {formatCurrency(Math.abs(profileSummary.outstanding))}
+                    </strong>
+                  </>
+                ) : (
+                  <>
+                    Remaining Balance Due: <strong>{formatCurrency(profileSummary.outstanding)}</strong>
+                  </>
+                )}
+                <div className="mt-0.5 text-[11px] text-ink-muted">
+                  Previous unpaid months are settled first; any extra amount is saved as advance credit.
+                </div>
+              </div>
+
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="mb-1 block text-xs font-medium">Amount (₹) *</label>
+                  <input
+                    type="number"
+                    step="0.01"
+                    min="0.01"
+                    required
+                    value={payAmount}
+                    onChange={(e) => setPayAmount(e.target.value)}
+                    className="w-full rounded-xl border border-ivory-200 px-3 py-2 text-sm"
+                  />
+                </div>
+                <div>
+                  <label className="mb-1 block text-xs font-medium">Payment Date *</label>
+                  <input
+                    type="date"
+                    required
+                    value={payDate}
+                    onChange={(e) => setPayDate(e.target.value)}
+                    className="w-full rounded-xl border border-ivory-200 px-3 py-2 text-sm"
+                  />
+                </div>
+              </div>
+
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="mb-1 block text-xs font-medium">Method</label>
+                  <select
+                    value={payMethod}
+                    onChange={(e) => setPayMethod(e.target.value as PaymentMethod)}
+                    className="w-full rounded-xl border border-ivory-200 bg-white px-3 py-2 text-sm"
+                  >
+                    <option value="cash">Cash</option>
+                    <option value="upi">UPI</option>
+                    <option value="bank_transfer">Bank Transfer</option>
+                    <option value="other">Other</option>
+                  </select>
+                </div>
+                <div>
+                  <label className="mb-1 block text-xs font-medium">Transaction Ref</label>
+                  <input
+                    type="text"
+                    value={payTxRef}
+                    onChange={(e) => setPayTxRef(e.target.value)}
+                    placeholder="Optional UTR / Ref"
+                    className="w-full rounded-xl border border-ivory-200 px-3 py-2 text-sm"
+                  />
+                </div>
+              </div>
+
+              <div>
+                <label className="mb-1 block text-xs font-medium">Notes</label>
+                <input
+                  type="text"
+                  value={payNotes}
+                  onChange={(e) => setPayNotes(e.target.value)}
+                  className="w-full rounded-xl border border-ivory-200 px-3 py-2 text-sm"
+                />
+              </div>
+
+              <div className="flex justify-end gap-3 pt-1">
+                {editingPayment ? (
+                  <button
+                    type="button"
+                    onClick={cancelEditPayment}
+                    className="rounded-xl border border-ivory-200 px-4 py-2 text-sm font-medium"
+                  >
+                    Cancel Edit
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() => setPaymentModalOpen(false)}
+                    className="rounded-xl border border-ivory-200 px-4 py-2 text-sm font-medium"
+                  >
+                    Close
+                  </button>
+                )}
+                <button
+                  type="submit"
+                  disabled={savingPayment}
+                  className="rounded-xl bg-forest px-5 py-2 text-sm font-semibold text-white hover:bg-forest-700 disabled:opacity-50"
+                >
+                  {savingPayment ? 'Saving...' : editingPayment ? 'Update Payment' : 'Save Payment'}
+                </button>
+              </div>
+            </form>
+
+            {/* Payment History for Editing / Removing */}
+            <div className="mt-6 border-t border-ivory-200 pt-4">
+              <h3 className="mb-2 text-xs font-semibold uppercase tracking-wider text-ink-muted">
+                Payment History ({activeProfilePayments.length})
+              </h3>
+              {activeProfilePayments.length === 0 ? (
+                <p className="text-xs text-ink-muted">No payments recorded for this customer yet.</p>
+              ) : (
+                <div className="max-h-52 space-y-2 overflow-y-auto">
+                  {activeProfilePayments.map((p) => {
+                    const pWithCust: Payment = { ...p, customers: profileCustomer };
+                    return (
+                      <div
+                        key={p.id}
+                        className="flex items-center justify-between gap-2 rounded-xl border border-ivory-200 bg-ivory-50 p-2.5 text-xs"
+                      >
+                        <div className="min-w-0">
+                          <div className="font-semibold text-ink">
+                            {formatCurrency(p.amount)}{' '}
+                            <span className="font-normal uppercase text-ink-muted">
+                              • {p.payment_method.replace('_', ' ')}
+                            </span>
+                          </div>
+                          <div className="text-[11px] text-ink-muted">
+                            {p.payment_date} • {p.receipt_number}
+                          </div>
+                        </div>
+                        <div className="flex shrink-0 items-center gap-1">
+                          <button
+                            type="button"
+                            onClick={() => void generatePaymentReceiptPDF(pWithCust, settings)}
+                            className="rounded-lg p-1.5 text-forest hover:bg-white"
+                            title="Receipt PDF"
+                          >
+                            <Download className="h-3.5 w-3.5" />
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => startEditPayment(pWithCust)}
+                            className="inline-flex items-center gap-1 rounded-lg bg-gold-50 px-2 py-1 text-[11px] font-semibold text-gold-600 hover:bg-gold-100"
+                          >
+                            <Edit2 className="h-3 w-3" /> Edit
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setReverseTarget(pWithCust)}
+                            className="rounded-lg p-1.5 text-terracotta hover:bg-terracotta-50"
+                            title="Remove Payment"
+                          >
+                            <RotateCcw className="h-3.5 w-3.5" />
+                          </button>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Invoice Preview Modal inside Customer Profile */}
+      {previewInvoice && (
+        <div className="fixed inset-0 z-[60] flex items-center justify-center overflow-y-auto bg-black/50 p-4 backdrop-blur-sm">
+          <div className="my-auto max-h-[90dvh] w-full max-w-2xl overflow-y-auto rounded-2xl bg-white p-6 shadow-elevated">
+            <div className="no-print flex items-center justify-between border-b border-ivory-200 pb-3">
+              <h3 className="font-serif text-xl font-bold text-forest">
+                Invoice Preview: {previewInvoice.invoice_number}
+              </h3>
+              <div className="flex items-center gap-2">
+                <button
+                  onClick={() => window.print()}
+                  className="inline-flex items-center gap-1 rounded-xl border border-ivory-200 px-3 py-1.5 text-xs font-medium hover:bg-ivory"
+                >
+                  <Printer className="h-3.5 w-3.5" /> Print
+                </button>
+                <button
+                  onClick={() => void generateInvoicePDF(previewInvoice, settings)}
+                  className="inline-flex items-center gap-1 rounded-xl bg-forest px-3 py-1.5 text-xs font-semibold text-white"
+                >
+                  <Download className="h-3.5 w-3.5" /> PDF
+                </button>
+                <button onClick={() => setPreviewInvoice(null)} className="rounded-lg p-1 hover:bg-ivory">
+                  <X className="h-5 w-5" />
+                </button>
+              </div>
+            </div>
+
+            <div className="mt-4 space-y-4 text-sm">
+              <div className="flex justify-between rounded-xl bg-ivory p-4">
+                <div>
+                  <div className="text-xs text-ink-muted">Billed To</div>
+                  <div className="font-bold text-forest">{previewInvoice.customers?.full_name}</div>
+                </div>
+                <div className="text-right">
+                  <div className="text-xs text-ink-muted">Billing Period</div>
+                  <div className="font-semibold">
+                    {previewInvoice.period_start} to {previewInvoice.period_end}
+                  </div>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-3 gap-2 rounded-xl border border-ivory-200 p-3 text-center text-xs">
+                <div>
+                  <div className="text-ink-muted">Breakfast</div>
+                  <div className="font-bold">{formatCurrency(previewInvoice.breakfast_total)}</div>
+                </div>
+                <div>
+                  <div className="text-ink-muted">Lunch</div>
+                  <div className="font-bold">{formatCurrency(previewInvoice.lunch_total)}</div>
+                </div>
+                <div>
+                  <div className="text-ink-muted">Dinner</div>
+                  <div className="font-bold">{formatCurrency(previewInvoice.dinner_total)}</div>
+                </div>
+              </div>
+
+              {(previewInvoice.invoice_items || []).length > 0 && (
+                <table className="w-full text-left text-xs">
+                  <thead className="border-b border-ivory-200 text-ink-muted">
+                    <tr>
+                      <th className="py-2">Food Item</th>
+                      <th className="py-2">Meal</th>
+                      <th className="py-2 text-right">Qty</th>
+                      <th className="py-2 text-right">Rate</th>
+                      <th className="py-2 text-right">Amount</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-ivory-100">
+                    {previewInvoice.invoice_items?.map((item) => (
+                      <tr key={item.id}>
+                        <td className="py-2 font-medium">{item.food_name}</td>
+                        <td className="py-2 capitalize text-ink-muted">{item.meal_timing}</td>
+                        <td className="py-2 text-right">{item.quantity}</td>
+                        <td className="py-2 text-right">{formatCurrency(item.unit_price)}</td>
+                        <td className="py-2 text-right font-semibold">{formatCurrency(item.amount)}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              )}
+
+              <div className="space-y-1.5 border-t border-ivory-200 pt-3 text-sm">
+                <div className="flex justify-between">
+                  <span className="text-ink-muted">Current Month Charges</span>
+                  <span className="font-semibold">{formatCurrency(previewInvoice.current_charges)}</span>
+                </div>
+                <div className="flex justify-between">
+                  <span className="text-ink-muted">Previous Outstanding Balance</span>
+                  <span>{formatCurrency(previewInvoice.previous_balance)}</span>
+                </div>
+                <div className="flex justify-between text-status-success">
+                  <span>Payments Allocated</span>
+                  <span>-{formatCurrency(previewInvoice.payments_allocated)}</span>
+                </div>
+                <div className="flex justify-between border-t border-ivory-200 pt-2 text-base font-bold text-terracotta">
+                  <span>
+                    {Number(previewInvoice.remaining_balance) < 0 ? 'Advance Credit' : 'Remaining Balance Due'}
+                  </span>
+                  <span className={Number(previewInvoice.remaining_balance) < 0 ? 'text-status-success' : ''}>
+                    {formatCurrency(Math.abs(Number(previewInvoice.remaining_balance)))}
+                  </span>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      <ConfirmDialog
+        open={Boolean(reverseTarget)}
+        title="Remove Payment Record?"
+        description={`This will remove receipt ${reverseTarget?.receipt_number} (${formatCurrency(
+          reverseTarget?.amount || 0
+        )}) and recalculate the customer's bills.`}
+        confirmLabel="Remove Payment"
+        variant="danger"
+        onConfirm={handleReversePayment}
+        onCancel={() => setReverseTarget(null)}
+      />
 
       <ConfirmDialog
         open={Boolean(confirmTarget)}
