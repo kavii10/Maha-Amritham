@@ -94,11 +94,11 @@ export function App() {
             }`}
           >
             <div className="relative flex flex-col items-center gap-5">
-              <div className="pointer-events-none absolute -top-6 h-64 w-64 rounded-full bg-gold/15 blur-3xl dark:bg-emerald-400/10 sm:h-80 sm:w-80" />
+              <div className="pointer-events-none absolute -top-6 h-80 w-80 rounded-full bg-gold/15 blur-3xl dark:bg-emerald-400/10 sm:h-96 sm:w-96" />
               <img
                 src="/logo.png"
                 alt="Maha Amritham"
-                className="relative h-60 w-60 object-contain drop-shadow-md sm:h-72 sm:w-72"
+                className="relative h-72 w-72 object-contain drop-shadow-md sm:h-80 sm:w-80"
               />
               <div className="relative">
                 <h1 className="font-serif text-3xl font-bold tracking-tight text-forest sm:text-4xl">
