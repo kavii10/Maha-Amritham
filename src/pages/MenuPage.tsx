@@ -3,15 +3,17 @@ import { useForm } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { z } from 'zod';
 import { toast } from 'sonner';
-import { Plus, Search, History, Edit2, X, ShieldCheck } from 'lucide-react';
+import { Plus, Search, History, Edit2, X, ShieldCheck, Trash2 } from 'lucide-react';
 import { useAuth } from '@/contexts/AuthContext';
 import {
+  deleteFoodItem,
   fetchFoodCategories,
   fetchFoodItems,
   fetchFoodPriceHistory,
   saveFoodItem,
   seedDefaultFoodCategories,
 } from '@/services/api';
+import { ConfirmDialog } from '@/components/ui/ConfirmDialog';
 import { formatCurrency } from '@/lib/calculations';
 import type { DayOfWeek, FoodCategory, FoodItem, FoodPriceHistory, MealTiming } from '@/types/database';
 
@@ -53,6 +55,8 @@ export function MenuPage() {
 
   const [historyItem, setHistoryItem] = useState<FoodItem | null>(null);
   const [priceHistory, setPriceHistory] = useState<FoodPriceHistory[]>([]);
+  const [deleteTarget, setDeleteTarget] = useState<FoodItem | null>(null);
+  const [deleting, setDeleting] = useState(false);
 
   const {
     register,
@@ -186,6 +190,21 @@ export function MenuPage() {
       setPriceHistory(hist);
     } catch {
       toast.error('Failed to load price history');
+    }
+  };
+
+  const handleDeleteFood = async () => {
+    if (!deleteTarget) return;
+    setDeleting(true);
+    try {
+      await deleteFoodItem(deleteTarget.id);
+      toast.success(`${deleteTarget.name} deleted from menu`);
+      setDeleteTarget(null);
+      await loadMenu();
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : 'Failed to delete food item');
+    } finally {
+      setDeleting(false);
     }
   };
 
@@ -360,6 +379,13 @@ export function MenuPage() {
                   className="inline-flex items-center gap-1 rounded-lg bg-ivory px-3 py-1.5 text-xs font-semibold text-forest hover:bg-ivory-200"
                 >
                   <Edit2 className="h-3.5 w-3.5" /> Edit
+                </button>
+                <button
+                  onClick={() => setDeleteTarget(item)}
+                  className="inline-flex items-center gap-1 rounded-lg bg-terracotta-50 px-2.5 py-1.5 text-xs font-semibold text-status-error hover:bg-terracotta-50/80"
+                  title="Delete food item"
+                >
+                  <Trash2 className="h-3.5 w-3.5" /> Delete
                 </button>
               </div>
             </div>
@@ -550,6 +576,17 @@ export function MenuPage() {
           </div>
         </div>
       )}
+
+      <ConfirmDialog
+        open={Boolean(deleteTarget)}
+        title={`Delete ${deleteTarget?.name}?`}
+        description="This removes the dish from your menu. Past daily meal entries and invoices will keep their historical dish name and price snapshot."
+        confirmLabel="Delete Dish"
+        variant="danger"
+        loading={deleting}
+        onConfirm={handleDeleteFood}
+        onCancel={() => setDeleteTarget(null)}
+      />
     </div>
   );
 }

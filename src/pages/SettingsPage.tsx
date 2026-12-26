@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { toast } from 'sonner';
-import { Save, Upload } from 'lucide-react';
+import { Capacitor } from '@capacitor/core';
+import { Save, Upload, Smartphone, Download } from 'lucide-react';
 import { useAuth } from '@/contexts/AuthContext';
 import { updateBusinessSettings } from '@/services/api';
 import { requireSupabase } from '@/lib/supabase';
@@ -150,6 +151,33 @@ export function SettingsPage() {
           <Save className="h-4 w-4" /> {saving ? 'Saving...' : 'Save Settings'}
         </button>
       </form>
+
+      {!Capacitor.isNativePlatform() && (
+        <div className="max-w-2xl rounded-2xl border border-forest-100 bg-forest-50 p-5 shadow-card">
+          <div className="flex flex-col justify-between gap-4 sm:flex-row sm:items-center">
+            <div className="flex items-start gap-3">
+              <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-forest text-white">
+                <Smartphone className="h-5 w-5" />
+              </div>
+              <div>
+                <h3 className="font-serif text-base font-bold text-forest">
+                  Download Android Mobile App
+                </h3>
+                <p className="mt-0.5 text-xs text-ink-muted">
+                  Install the Maha Amritham APK on your Android phone. All data stays synced in real time with this browser.
+                </p>
+              </div>
+            </div>
+            <a
+              href="/maha-amritham.apk"
+              download="Maha-Amritham.apk"
+              className="inline-flex shrink-0 items-center justify-center gap-2 rounded-xl bg-forest px-4 py-2.5 text-xs font-semibold text-white shadow-sm hover:bg-forest-700"
+            >
+              <Download className="h-4 w-4" /> Download APK
+            </a>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

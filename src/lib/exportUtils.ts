@@ -5,7 +5,8 @@ import { format, parseISO } from 'date-fns';
 import { Capacitor } from '@capacitor/core';
 import { Directory, Filesystem } from '@capacitor/filesystem';
 import { Share } from '@capacitor/share';
-import type { MonthlyInvoice, Payment, BusinessSettings } from '@/types/database';
+import type { MonthlyInvoice, Payment, BusinessSettings, DailyEntry } from '@/types/database';
+import { fetchCustomerHistory } from '@/services/api';
 import { formatCurrency } from './calculations';
 
 async function saveOrShareFileOnAndroid(
@@ -130,7 +131,68 @@ export async function exportTableToPDF(
   await finalizePDF(doc, filename, title);
 }
 
-export async function generateInvoicePDF(invoice: MonthlyInvoice, settings?: BusinessSettings | null) {
+export interface InvoicePDFOptions {
+  dailyEntries?: DailyEntry[];
+  payments?: Payment[];
+}
+
+function normalizeWhatsAppPhone(rawPhone?: string | null): string {
+  const digits = (rawPhone || '').replace(/\D/g, '');
+  if (!digits) return '';
+  if (digits.length === 10) return `91${digits}`;
+  return digits;
+}
+
+async function resolveInvoiceHistory(
+  invoice: MonthlyInvoice,
+  options?: InvoicePDFOptions
+): Promise<{ entries: DailyEntry[]; payments: Payment[] }> {
+  let entries = options?.dailyEntries;
+  let payments = options?.payments;
+
+  if (!entries || !payments) {
+    try {
+      const history = await fetchCustomerHistory(invoice.customer_id);
+      if (!entries) entries = history.entries;
+      if (!payments) payments = history.payments;
+    } catch {
+      entries = entries || [];
+      payments = payments || [];
+    }
+  }
+
+  const periodEntries = (entries || [])
+    .filter(
+      (e) =>
+        e.status !== 'cancelled' &&
+        e.entry_date >= invoice.period_start &&
+        e.entry_date <= invoice.period_end &&
+        Number(e.total_amount) > 0
+    )
+    .sort((a, b) => a.entry_date.localeCompare(b.entry_date));
+
+  const periodPayments = (payments || [])
+    .filter(
+      (p) =>
+        p.status !== 'reversed' &&
+        p.payment_date >= invoice.period_start &&
+        p.payment_date <= invoice.period_end
+    )
+    .sort((a, b) => a.payment_date.localeCompare(b.payment_date));
+
+  return { entries: periodEntries, payments: periodPayments };
+}
+
+async function buildInvoicePDFDoc(
+  invoice: MonthlyInvoice,
+  settings?: BusinessSettings | null,
+  options?: InvoicePDFOptions
+): Promise<jsPDF> {
+  const { entries: periodEntries, payments: periodPayments } = await resolveInvoiceHistory(
+    invoice,
+    options
+  );
+
   const doc = new jsPDF();
   const brandName = settings?.business_name || 'Maha Amritham';
   const tagline = settings?.tagline || 'Nutritious Veg Meals for Our Elders';
@@ -170,6 +232,7 @@ export async function generateInvoicePDF(invoice: MonthlyInvoice, settings?: Bus
   );
   doc.text(`Status: ${invoice.status.toUpperCase()}`, 196, 50, { align: 'right' });
 
+  // 1. Itemized Monthly Summary
   const itemRows = (invoice.invoice_items || []).map((item) => [
     item.food_name,
     item.meal_timing.toUpperCase(),
@@ -179,16 +242,91 @@ export async function generateInvoicePDF(invoice: MonthlyInvoice, settings?: Bus
   ]);
 
   autoTable(doc, {
-    startY: 68,
+    startY: 64,
     head: [['Food Item', 'Meal', 'Qty', 'Unit Price', 'Amount']],
-    body: itemRows.length ? itemRows : [['Monthly Meal Charges', '-', '-', '-', pdfCurrency(invoice.current_charges)]],
+    body: itemRows.length
+      ? itemRows
+      : [['Monthly Meal Charges', '-', '-', '-', pdfCurrency(invoice.current_charges)]],
     headStyles: { fillColor: [23, 77, 56], textColor: [255, 255, 255] },
     alternateRowStyles: { fillColor: [248, 243, 233] },
     styles: { fontSize: 9 },
   });
 
-  const finalY = (doc as unknown as { lastAutoTable: { finalY: number } }).lastAutoTable.finalY + 8;
+  let currentY = (doc as unknown as { lastAutoTable: { finalY: number } }).lastAutoTable.finalY + 8;
 
+  // 2. Daily Meal History (Date-wise Food Details)
+  if (currentY > 250) {
+    doc.addPage();
+    currentY = 18;
+  }
+  doc.setFontSize(10);
+  doc.setTextColor(23, 77, 56);
+  doc.text('Monthly Food Delivery History', 14, currentY);
+
+  const mealHistoryRows = periodEntries.map((entry) => {
+    const dishes = (entry.daily_entry_items || [])
+      .filter((i) => Number(i.quantity) > 0)
+      .map((i) => `${i.food_name_snapshot} x ${i.quantity}`)
+      .join(', ');
+    return [
+      format(parseISO(entry.entry_date), 'dd MMM yyyy'),
+      entry.meal_timing.toUpperCase(),
+      dishes || '-',
+      pdfCurrency(entry.total_amount),
+    ];
+  });
+
+  autoTable(doc, {
+    startY: currentY + 3,
+    head: [['Date', 'Meal', 'Dishes & Quantity', 'Amount']],
+    body: mealHistoryRows.length
+      ? mealHistoryRows
+      : [['-', '-', 'No daily meal entries recorded in this period', '-']],
+    headStyles: { fillColor: [23, 77, 56], textColor: [255, 255, 255] },
+    alternateRowStyles: { fillColor: [248, 243, 233] },
+    styles: { fontSize: 8.5, cellPadding: 2.5 },
+    columnStyles: { 3: { halign: 'right' } },
+  });
+
+  currentY = (doc as unknown as { lastAutoTable: { finalY: number } }).lastAutoTable.finalY + 8;
+
+  // 3. Payment History Details
+  if (currentY > 250) {
+    doc.addPage();
+    currentY = 18;
+  }
+  doc.setFontSize(10);
+  doc.setTextColor(23, 77, 56);
+  doc.text('Payment History Details', 14, currentY);
+
+  const paymentRows = periodPayments.map((p) => [
+    p.receipt_number,
+    format(parseISO(p.payment_date), 'dd MMM yyyy'),
+    p.payment_method.replace('_', ' ').toUpperCase(),
+    p.transaction_ref || p.notes || '-',
+    pdfCurrency(p.amount),
+  ]);
+
+  autoTable(doc, {
+    startY: currentY + 3,
+    head: [['Receipt #', 'Date', 'Method', 'Reference / Notes', 'Amount Paid']],
+    body: paymentRows.length
+      ? paymentRows
+      : [['-', '-', '-', 'No payments recorded during this period', pdfCurrency(0)]],
+    headStyles: { fillColor: [23, 77, 56], textColor: [255, 255, 255] },
+    alternateRowStyles: { fillColor: [248, 243, 233] },
+    styles: { fontSize: 8.5, cellPadding: 2.5 },
+    columnStyles: { 4: { halign: 'right', fontStyle: 'bold' } },
+  });
+
+  currentY = (doc as unknown as { lastAutoTable: { finalY: number } }).lastAutoTable.finalY + 8;
+  if (currentY > 235) {
+    doc.addPage();
+    currentY = 18;
+  }
+
+  // 4. Financial Summary
+  const remaining = Number(invoice.remaining_balance);
   const summaryRows = [
     ['Breakfast Total', pdfCurrency(invoice.breakfast_total)],
     ['Lunch Total', pdfCurrency(invoice.lunch_total)],
@@ -196,22 +334,110 @@ export async function generateInvoicePDF(invoice: MonthlyInvoice, settings?: Bus
     ['Current Month Charges', pdfCurrency(invoice.current_charges)],
     ['Previous Outstanding Balance', pdfCurrency(invoice.previous_balance)],
     ['Payments Allocated', `-${pdfCurrency(invoice.payments_allocated)}`],
-    ['Remaining Balance Due', pdfCurrency(invoice.remaining_balance)],
+    [
+      remaining < 0 ? 'Advance Credit Balance' : 'Remaining Balance Due',
+      pdfCurrency(Math.abs(remaining)),
+    ],
   ];
 
   autoTable(doc, {
-    startY: finalY,
+    startY: currentY,
     body: summaryRows,
     theme: 'plain',
-    margin: { left: 110 },
+    margin: { left: 105 },
     styles: { fontSize: 9, cellPadding: 2 },
     columnStyles: { 1: { halign: 'right', fontStyle: 'bold' } },
   });
 
-  doc.setFontSize(8);
-  doc.setTextColor(119, 119, 119);
-  doc.text(`Thank you for trusting ${brandName} (${symbol}).`, 14, 285);
+  const pageCount = doc.getNumberOfPages();
+  for (let p = 1; p <= pageCount; p++) {
+    doc.setPage(p);
+    doc.setFontSize(8);
+    doc.setTextColor(119, 119, 119);
+    doc.text(`Thank you for trusting ${brandName} (${symbol}).`, 14, 287);
+    doc.text(`Page ${p} of ${pageCount}`, 196, 287, { align: 'right' });
+  }
+
+  return doc;
+}
+
+export async function generateInvoicePDF(
+  invoice: MonthlyInvoice,
+  settings?: BusinessSettings | null,
+  options?: InvoicePDFOptions
+) {
+  const doc = await buildInvoicePDFDoc(invoice, settings, options);
   await finalizePDF(doc, invoice.invoice_number, `Invoice ${invoice.invoice_number}`);
+}
+
+export async function shareInvoicePDF(
+  invoice: MonthlyInvoice,
+  settings?: BusinessSettings | null,
+  options?: InvoicePDFOptions
+): Promise<'shared' | 'whatsapp_fallback'> {
+  const doc = await buildInvoicePDFDoc(invoice, settings, options);
+  const monthLabel = format(new Date(invoice.billing_year, invoice.billing_month - 1, 1), 'MMMM yyyy');
+  const message =
+    `*Maha Amritham — Monthly Meal Statement*\n` +
+    `Invoice: ${invoice.invoice_number}\n` +
+    `Customer: ${invoice.customers?.full_name || 'Customer'}\n` +
+    `Period: ${monthLabel}\n` +
+    `Current Charges: ${formatCurrency(invoice.current_charges)}\n` +
+    `Payments Received: ${formatCurrency(invoice.payments_allocated)}\n` +
+    `*${Number(invoice.remaining_balance) < 0 ? 'Advance Credit' : 'Remaining Balance Due'}: ${formatCurrency(Math.abs(Number(invoice.remaining_balance)))}*\n\n` +
+    `Please find the attached PDF with full daily meal & payment history.`;
+
+  if (Capacitor.isNativePlatform()) {
+    const dataUri = doc.output('datauristring');
+    const base64 = dataUri.split(',')[1] || '';
+    const result = await Filesystem.writeFile({
+      path: `${invoice.invoice_number}.pdf`,
+      data: base64,
+      directory: Directory.Cache,
+    });
+    await Share.share({
+      title: `Invoice ${invoice.invoice_number}`,
+      text: message,
+      url: result.uri,
+      dialogTitle: `Share ${invoice.invoice_number}.pdf via WhatsApp`,
+    });
+    return 'shared';
+  }
+
+  const pdfBlob = doc.output('blob');
+  const pdfFile = new File([pdfBlob], `${invoice.invoice_number}.pdf`, {
+    type: 'application/pdf',
+  });
+
+  if (
+    typeof navigator !== 'undefined' &&
+    typeof navigator.share === 'function' &&
+    typeof navigator.canShare === 'function' &&
+    navigator.canShare({ files: [pdfFile] })
+  ) {
+    try {
+      await navigator.share({
+        files: [pdfFile],
+        title: `Invoice ${invoice.invoice_number}`,
+        text: message,
+      });
+      return 'shared';
+    } catch (err) {
+      if ((err as Error)?.name === 'AbortError') {
+        throw err;
+      }
+      // fall through to download + WhatsApp fallback
+    }
+  }
+
+  // Desktop browser fallback: save PDF locally + open WhatsApp chat to customer's number
+  doc.save(`${invoice.invoice_number}.pdf`);
+  const phone = normalizeWhatsAppPhone(invoice.customers?.phone);
+  const waUrl = phone
+    ? `https://wa.me/${phone}?text=${encodeURIComponent(message)}`
+    : `https://wa.me/?text=${encodeURIComponent(message)}`;
+  window.open(waUrl, '_blank', 'noopener,noreferrer');
+  return 'whatsapp_fallback';
 }
 
 export async function generatePaymentReceiptPDF(payment: Payment, settings?: BusinessSettings | null) {

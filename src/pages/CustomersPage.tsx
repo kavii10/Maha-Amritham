@@ -34,7 +34,7 @@ import {
   upsertCustomer,
 } from '@/services/api';
 import { formatCurrency, getLatestInvoicesByCustomer, validatePaymentAmount } from '@/lib/calculations';
-import { generateInvoicePDF, generatePaymentReceiptPDF } from '@/lib/exportUtils';
+import { generateInvoicePDF, generatePaymentReceiptPDF, shareInvoicePDF } from '@/lib/exportUtils';
 import type { Customer, DailyEntry, MealTiming, MonthlyInvoice, Payment, PaymentMethod } from '@/types/database';
 import { ConfirmDialog } from '@/components/ui/ConfirmDialog';
 
@@ -380,32 +380,19 @@ export function CustomersPage() {
 
   const handleWhatsAppShare = async (inv: MonthlyInvoice) => {
     const withCust: MonthlyInvoice = { ...inv, customers: inv.customers || profileCustomer || undefined };
-    const monthLabel = format(new Date(withCust.billing_year, withCust.billing_month - 1, 1), 'MMMM yyyy');
-    const message =
-      `*Maha Amritham — Monthly Meal Bill*\n` +
-      `Invoice: ${withCust.invoice_number}\n` +
-      `Customer: ${withCust.customers?.full_name}\n` +
-      `Period: ${monthLabel}\n` +
-      `Breakfast: ${formatCurrency(withCust.breakfast_total)}\n` +
-      `Lunch: ${formatCurrency(withCust.lunch_total)}\n` +
-      `Dinner: ${formatCurrency(withCust.dinner_total)}\n` +
-      `Current Charges: ${formatCurrency(withCust.current_charges)}\n` +
-      `Previous Balance: ${formatCurrency(withCust.previous_balance)}\n` +
-      `Payments Received: ${formatCurrency(withCust.payments_allocated)}\n` +
-      `*Remaining Balance Due: ${formatCurrency(withCust.remaining_balance)}*\n\n` +
-      `Thank you! — Nutritious Veg Meals for Our Elders`;
-
-    if (navigator.share) {
-      try {
-        await navigator.share({ title: `Invoice ${withCust.invoice_number}`, text: message });
-        return;
-      } catch {
-        // fallback to WhatsApp URL
+    try {
+      const outcome = await shareInvoicePDF(withCust, settings, {
+        dailyEntries: profileEntries,
+        payments: profilePayments,
+      });
+      if (outcome === 'whatsapp_fallback') {
+        toast.info('PDF downloaded! Attach it in the opened WhatsApp chat.');
+      }
+    } catch (err) {
+      if ((err as Error)?.name !== 'AbortError') {
+        toast.error(err instanceof Error ? err.message : 'Failed to share invoice PDF');
       }
     }
-    const phone = (withCust.customers?.phone || '').replace(/\D/g, '');
-    const waUrl = `https://wa.me/${phone}?text=${encodeURIComponent(message)}`;
-    window.open(waUrl, '_blank', 'noopener,noreferrer');
   };
 
   const filterMealEntries = (timing: MealTiming) =>
@@ -667,23 +654,48 @@ export function CustomersPage() {
       {/* Profile Drawer */}
       {profileCustomer && (
         <div className="fixed inset-0 z-50 flex justify-end bg-black/50 backdrop-blur-sm">
-          <div className="safe-bottom flex h-full w-full max-w-2xl flex-col bg-white shadow-elevated">
-            <div className="safe-top flex items-center justify-between border-b border-ivory-200 bg-forest px-6 py-4 text-white dark:border-[#272730] dark:bg-[#0D0D10]">
-              <div>
-                <h2 className="font-serif text-xl font-bold">{profileCustomer.full_name}</h2>
+          <div className="safe-bottom flex h-full w-full max-w-2xl flex-col bg-ivory-50 shadow-elevated dark:bg-[#0D0D10]">
+            {/* Profile Header */}
+            <div className="safe-top border-b border-ivory-200 bg-forest px-5 py-4 text-white dark:border-[#272730] dark:bg-[#111116] sm:px-6">
+              <div className="flex items-start justify-between gap-3">
+                <div className="min-w-0">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <h2 className="truncate font-serif text-xl font-bold">{profileCustomer.full_name}</h2>
+                    <span
+                      className={`rounded-full px-2.5 py-0.5 text-[11px] font-semibold capitalize ${
+                        profileCustomer.status === 'active'
+                          ? 'bg-emerald-400/20 text-emerald-100'
+                          : 'bg-white/15 text-white/80'
+                      }`}
+                    >
+                      {profileCustomer.status}
+                    </span>
+                  </div>
+                  <div className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-white/80">
+                    <span>Joined {profileCustomer.joining_date}</span>
+                    {profileCustomer.phone && <span>• {profileCustomer.phone}</span>}
+                  </div>
+                </div>
+                <button
+                  onClick={() => setProfileCustomer(null)}
+                  className="shrink-0 rounded-xl bg-white/10 p-1.5 text-white hover:bg-white/20"
+                  aria-label="Close profile"
+                >
+                  <X className="h-5 w-5" />
+                </button>
               </div>
-              <button onClick={() => setProfileCustomer(null)} className="rounded-lg p-1.5 hover:bg-white/10">
-                <X className="h-5 w-5" />
-              </button>
             </div>
 
-            <div className="no-scrollbar flex gap-2 overflow-x-auto border-b border-ivory-200 bg-ivory-50 px-4 py-3 sm:px-6">
+            {/* Segmented Tabs */}
+            <div className="no-scrollbar flex gap-1.5 overflow-x-auto border-b border-ivory-200 bg-white px-4 py-2.5 dark:border-[#272730] dark:bg-[#14141A] sm:px-6">
               {(['overview', 'breakfast', 'lunch', 'dinner', 'invoices', 'payments'] as const).map((t) => (
                 <button
                   key={t}
                   onClick={() => setProfileTab(t)}
-                  className={`shrink-0 rounded-lg px-3 py-1.5 text-xs font-semibold capitalize ${
-                    profileTab === t ? 'bg-forest text-white' : 'text-ink-muted hover:bg-ivory-200'
+                  className={`shrink-0 rounded-xl px-3.5 py-1.5 text-xs font-semibold capitalize transition-colors ${
+                    profileTab === t
+                      ? 'bg-forest text-white shadow-sm'
+                      : 'text-ink-muted hover:bg-ivory-100 hover:text-ink'
                   }`}
                 >
                   {t}
@@ -691,117 +703,100 @@ export function CustomersPage() {
               ))}
             </div>
 
-            <div className="flex-1 overflow-y-auto p-6">
+            <div className="flex-1 overflow-y-auto p-4 sm:p-6">
               {profileLoading ? (
-                <p className="text-sm text-ink-muted">Loading customer history...</p>
+                <div className="rounded-2xl border border-ivory-200 bg-white p-8 text-center text-sm text-ink-muted">
+                  Loading customer history...
+                </div>
               ) : (
                 <>
                   {profileTab === 'overview' && (
-                    <div className="space-y-4">
-                      {/* Inside Profile Actions: Edit, Pause/Activate, Delete */}
-                      <div className="grid grid-cols-3 gap-2">
-                        <button
-                          type="button"
-                          onClick={() => openEditModal(profileCustomer)}
-                          className="inline-flex items-center justify-center gap-1.5 rounded-xl bg-gold-50 py-2.5 text-xs font-semibold text-gold-600 hover:bg-gold-100"
-                        >
-                          <Edit2 className="h-3.5 w-3.5" /> Edit
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => setConfirmTarget(profileCustomer)}
-                          className="inline-flex items-center justify-center gap-1.5 rounded-xl bg-ivory-50 py-2.5 text-xs font-semibold text-forest hover:bg-ivory-200"
-                        >
-                          {profileCustomer.status === 'active' ? (
-                            <>
-                              <UserX className="h-3.5 w-3.5" /> Pause
-                            </>
-                          ) : (
-                            <>
-                              <UserCheck className="h-3.5 w-3.5" /> Activate
-                            </>
-                          )}
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => setDeleteTarget(profileCustomer)}
-                          className="inline-flex items-center justify-center gap-1.5 rounded-xl bg-terracotta-50 py-2.5 text-xs font-semibold text-status-error hover:bg-terracotta-50/80"
-                        >
-                          <Trash2 className="h-3.5 w-3.5" /> Delete
-                        </button>
-                      </div>
-
-                      {/* Quick Billing & Payment Actions */}
-                      <div className="grid grid-cols-4 gap-2">
-                        <button
-                          type="button"
-                          onClick={() => openPaymentModal(latestProfileInvoice)}
-                          className="inline-flex items-center justify-center gap-1 rounded-xl bg-forest py-2.5 text-[11px] font-semibold text-white hover:bg-forest-700"
-                        >
-                          <CreditCard className="h-3.5 w-3.5" /> Pay / Edit
-                        </button>
-                        <button
-                          type="button"
-                          disabled={!latestProfileInvoice}
-                          onClick={() => latestProfileInvoice && setPreviewInvoice(latestProfileInvoice)}
-                          className="inline-flex items-center justify-center gap-1 rounded-xl bg-forest-50 py-2.5 text-[11px] font-semibold text-forest disabled:opacity-40"
-                        >
-                          <Eye className="h-3.5 w-3.5" /> View Bill
-                        </button>
-                        <button
-                          type="button"
-                          disabled={!latestProfileInvoice}
-                          onClick={() =>
-                            latestProfileInvoice && void generateInvoicePDF(latestProfileInvoice, settings)
-                          }
-                          className="inline-flex items-center justify-center gap-1 rounded-xl bg-gold-50 py-2.5 text-[11px] font-semibold text-gold-600 disabled:opacity-40"
-                        >
-                          <Download className="h-3.5 w-3.5" /> PDF
-                        </button>
-                        <button
-                          type="button"
-                          disabled={!latestProfileInvoice}
-                          onClick={() =>
-                            latestProfileInvoice && void handleWhatsAppShare(latestProfileInvoice)
-                          }
-                          className="inline-flex items-center justify-center gap-1 rounded-xl bg-forest-50 py-2.5 text-[11px] font-semibold text-status-success disabled:opacity-40"
-                        >
-                          <Share2 className="h-3.5 w-3.5" /> Share
-                        </button>
+                    <div className="space-y-5">
+                      {/* Quick Billing & Payment Actions Card */}
+                      <div className="rounded-2xl border border-ivory-200 bg-white p-4 shadow-card">
+                        <div className="mb-3 flex items-center justify-between">
+                          <span className="text-xs font-semibold uppercase tracking-wide text-ink-muted">
+                            Billing &amp; Share
+                          </span>
+                          <span className="text-[11px] font-medium text-forest">
+                            {latestProfileInvoice ? latestProfileInvoice.invoice_number : 'No invoice yet'}
+                          </span>
+                        </div>
+                        <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-4">
+                          <button
+                            type="button"
+                            onClick={() => openPaymentModal(latestProfileInvoice)}
+                            className="inline-flex items-center justify-center gap-1.5 rounded-xl bg-forest px-3 py-2.5 text-xs font-semibold text-white shadow-sm hover:bg-forest-700"
+                          >
+                            <CreditCard className="h-3.5 w-3.5" /> Pay / Edit
+                          </button>
+                          <button
+                            type="button"
+                            disabled={!latestProfileInvoice}
+                            onClick={() => latestProfileInvoice && setPreviewInvoice(latestProfileInvoice)}
+                            className="inline-flex items-center justify-center gap-1.5 rounded-xl border border-forest/20 bg-forest-50 px-3 py-2.5 text-xs font-semibold text-forest hover:bg-forest-100 disabled:opacity-40"
+                          >
+                            <Eye className="h-3.5 w-3.5" /> View Bill
+                          </button>
+                          <button
+                            type="button"
+                            disabled={!latestProfileInvoice}
+                            onClick={() =>
+                              latestProfileInvoice &&
+                              void generateInvoicePDF(latestProfileInvoice, settings, {
+                                dailyEntries: profileEntries,
+                                payments: profilePayments,
+                              })
+                            }
+                            className="inline-flex items-center justify-center gap-1.5 rounded-xl border border-gold/30 bg-gold-50 px-3 py-2.5 text-xs font-semibold text-gold-600 hover:bg-gold-100 disabled:opacity-40"
+                          >
+                            <Download className="h-3.5 w-3.5" /> PDF
+                          </button>
+                          <button
+                            type="button"
+                            disabled={!latestProfileInvoice}
+                            onClick={() =>
+                              latestProfileInvoice && void handleWhatsAppShare(latestProfileInvoice)
+                            }
+                            className="inline-flex items-center justify-center gap-1.5 rounded-xl border border-emerald-500/25 bg-forest-50 px-3 py-2.5 text-xs font-semibold text-status-success hover:bg-forest-100 disabled:opacity-40"
+                          >
+                            <Share2 className="h-3.5 w-3.5" /> Share PDF
+                          </button>
+                        </div>
                       </div>
 
                       {/* Financial Summary Cards */}
                       <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
-                        <div className="rounded-2xl border border-ivory-200 bg-ivory-50 p-4">
-                          <div className="text-xs font-medium text-ink-muted">Total Amount</div>
-                          <div className="mt-1 text-xl font-bold text-forest">
+                        <div className="rounded-2xl border border-ivory-200 bg-white p-4 shadow-card">
+                          <div className="text-xs font-medium text-ink-muted">Total Billed</div>
+                          <div className="mt-1.5 text-xl font-bold text-forest">
                             {formatCurrency(profileSummary.totalAmount)}
                           </div>
-                          <div className="mt-0.5 text-[11px] text-ink-muted">
+                          <div className="mt-1 text-[11px] text-ink-muted">
                             {profileSummary.ordersCount} meal entries
                           </div>
                         </div>
-                        <div className="rounded-2xl border border-forest-100 bg-forest-50 p-4">
+                        <div className="rounded-2xl border border-forest-100 bg-forest-50 p-4 shadow-card">
                           <div className="text-xs font-medium text-ink-muted">Total Paid</div>
-                          <div className="mt-1 text-xl font-bold text-status-success">
+                          <div className="mt-1.5 text-xl font-bold text-status-success">
                             {formatCurrency(profileSummary.totalPaid)}
                           </div>
-                          <div className="mt-0.5 text-[11px] text-ink-muted">
-                            {profilePayments.filter((p) => p.status === 'completed').length} payments
+                          <div className="mt-1 text-[11px] text-ink-muted">
+                            {activeProfilePayments.length} payments
                           </div>
                         </div>
-                        <div className="rounded-2xl border border-gold/40 bg-gold-50 p-4">
+                        <div className="rounded-2xl border border-gold/40 bg-gold-50 p-4 shadow-card">
                           <div className="text-xs font-medium text-ink-muted">
-                            {profileSummary.outstanding < 0 ? 'Advance Credit' : 'Outstanding Balance'}
+                            {profileSummary.outstanding < 0 ? 'Advance Credit' : 'Outstanding Due'}
                           </div>
                           <div
-                            className={`mt-1 text-xl font-bold ${
+                            className={`mt-1.5 text-xl font-bold ${
                               profileSummary.outstanding < 0 ? 'text-status-success' : 'text-terracotta'
                             }`}
                           >
                             {formatCurrency(Math.abs(profileSummary.outstanding))}
                           </div>
-                          <div className="mt-0.5 text-[11px] text-ink-muted">
+                          <div className="mt-1 text-[11px] text-ink-muted">
                             {profileSummary.outstanding < 0
                               ? 'Available for future bills'
                               : `${profileInvoices.filter((i) => i.status !== 'revised' && Number(i.remaining_balance) > 0).length} open bills`}
@@ -810,60 +805,108 @@ export function CustomersPage() {
                       </div>
 
                       {/* Meal-wise Breakdown */}
-                      <div className="grid grid-cols-3 gap-2 rounded-2xl border border-ivory-200 bg-white p-3 text-center text-xs">
-                        <div>
-                          <div className="text-ink-muted">Breakfast</div>
-                          <div className="mt-0.5 font-bold text-ink">
-                            {formatCurrency(profileSummary.breakfastTotal)}
-                          </div>
+                      <div className="rounded-2xl border border-ivory-200 bg-white p-4 shadow-card">
+                        <div className="mb-3 text-xs font-semibold uppercase tracking-wide text-ink-muted">
+                          Meal-wise Spend
                         </div>
-                        <div className="border-x border-ivory-100">
-                          <div className="text-ink-muted">Lunch</div>
-                          <div className="mt-0.5 font-bold text-ink">
-                            {formatCurrency(profileSummary.lunchTotal)}
+                        <div className="grid grid-cols-3 divide-x divide-ivory-200 text-center">
+                          <div className="px-2">
+                            <div className="text-xs text-ink-muted">Breakfast</div>
+                            <div className="mt-1 text-base font-bold text-ink">
+                              {formatCurrency(profileSummary.breakfastTotal)}
+                            </div>
                           </div>
-                        </div>
-                        <div>
-                          <div className="text-ink-muted">Dinner</div>
-                          <div className="mt-0.5 font-bold text-ink">
-                            {formatCurrency(profileSummary.dinnerTotal)}
+                          <div className="px-2">
+                            <div className="text-xs text-ink-muted">Lunch</div>
+                            <div className="mt-1 text-base font-bold text-ink">
+                              {formatCurrency(profileSummary.lunchTotal)}
+                            </div>
+                          </div>
+                          <div className="px-2">
+                            <div className="text-xs text-ink-muted">Dinner</div>
+                            <div className="mt-1 text-base font-bold text-ink">
+                              {formatCurrency(profileSummary.dinnerTotal)}
+                            </div>
                           </div>
                         </div>
                       </div>
 
-                      <div className="space-y-2 rounded-2xl border border-ivory-200 p-4 text-sm">
-                        <div className="flex items-center gap-2">
-                          <Phone className="h-4 w-4 text-forest" />
-                          <span>{profileCustomer.phone || 'Not provided'}</span>
-                          {profileCustomer.alternate_phone && (
-                            <span className="text-ink-muted">/ {profileCustomer.alternate_phone}</span>
+                      {/* Contact & Dietary Details */}
+                      <div className="rounded-2xl border border-ivory-200 bg-white p-4 shadow-card">
+                        <div className="mb-3 text-xs font-semibold uppercase tracking-wide text-ink-muted">
+                          Customer Details
+                        </div>
+                        <div className="space-y-2.5 text-sm">
+                          <div className="flex items-center gap-2.5">
+                            <Phone className="h-4 w-4 shrink-0 text-forest" />
+                            <span>{profileCustomer.phone || 'Phone not provided'}</span>
+                          </div>
+                          <div className="flex items-start gap-2.5">
+                            <MapPin className="mt-0.5 h-4 w-4 shrink-0 text-forest" />
+                            <span>{profileCustomer.address || 'Address not provided'}</span>
+                          </div>
+                          {profileCustomer.notes && (
+                            <div className="rounded-xl bg-ivory-50 px-3 py-2 text-xs text-ink-muted">
+                              <strong className="text-ink">Dietary / Notes:</strong> {profileCustomer.notes}
+                            </div>
                           )}
                         </div>
-                        <div className="flex items-start gap-2">
-                          <MapPin className="mt-0.5 h-4 w-4 shrink-0 text-forest" />
-                          <span>{profileCustomer.address || 'Not provided'}</span>
+                      </div>
+
+                      {/* Account Management Actions */}
+                      <div className="rounded-2xl border border-ivory-200 bg-white p-4 shadow-card">
+                        <div className="mb-3 text-xs font-semibold uppercase tracking-wide text-ink-muted">
+                          Manage Customer
                         </div>
-                        <div className="text-xs text-ink-muted">
-                          Joined: {profileCustomer.joining_date} • Status:{' '}
-                          <span className="font-semibold capitalize text-ink">{profileCustomer.status}</span> • Notes:{' '}
-                          {profileCustomer.notes || 'None'}
+                        <div className="grid grid-cols-3 gap-2.5">
+                          <button
+                            type="button"
+                            onClick={() => openEditModal(profileCustomer)}
+                            className="inline-flex items-center justify-center gap-1.5 rounded-xl bg-gold-50 py-2.5 text-xs font-semibold text-gold-600 hover:bg-gold-100"
+                          >
+                            <Edit2 className="h-3.5 w-3.5" /> Edit
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setConfirmTarget(profileCustomer)}
+                            className="inline-flex items-center justify-center gap-1.5 rounded-xl bg-ivory-100 py-2.5 text-xs font-semibold text-forest hover:bg-ivory-200"
+                          >
+                            {profileCustomer.status === 'active' ? (
+                              <>
+                                <UserX className="h-3.5 w-3.5" /> Pause
+                              </>
+                            ) : (
+                              <>
+                                <UserCheck className="h-3.5 w-3.5" /> Activate
+                              </>
+                            )}
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setDeleteTarget(profileCustomer)}
+                            className="inline-flex items-center justify-center gap-1.5 rounded-xl bg-terracotta-50 py-2.5 text-xs font-semibold text-status-error hover:bg-terracotta-50/80"
+                          >
+                            <Trash2 className="h-3.5 w-3.5" /> Delete
+                          </button>
                         </div>
                       </div>
                     </div>
                   )}
 
                   {(profileTab === 'breakfast' || profileTab === 'lunch' || profileTab === 'dinner') && (
-                    <div className="space-y-2">
+                    <div className="space-y-2.5">
                       {filterMealEntries(profileTab).length === 0 ? (
-                        <p className="text-sm text-ink-muted">No {profileTab} history recorded.</p>
+                        <div className="rounded-2xl border border-ivory-200 bg-white p-6 text-center text-sm text-ink-muted">
+                          No {profileTab} history recorded.
+                        </div>
                       ) : (
                         filterMealEntries(profileTab).map((e) => (
-                          <div key={e.id} className="rounded-xl border border-ivory-200 p-3 text-xs">
-                            <div className="flex justify-between font-semibold">
-                              <span>{e.entry_date}</span>
-                              <span className="text-forest">{formatCurrency(e.total_amount)}</span>
+                          <div key={e.id} className="rounded-2xl border border-ivory-200 bg-white p-3.5 text-xs shadow-card">
+                            <div className="flex items-center justify-between font-semibold">
+                              <span className="text-ink">{e.entry_date}</span>
+                              <span className="text-sm text-forest">{formatCurrency(e.total_amount)}</span>
                             </div>
-                            <div className="mt-1 text-ink-muted">
+                            <div className="mt-1.5 text-ink-muted">
                               {(e.daily_entry_items || [])
                                 .map((i) => `${i.food_name_snapshot} × ${i.quantity}`)
                                 .join(', ')}
@@ -877,26 +920,28 @@ export function CustomersPage() {
                   {profileTab === 'invoices' && (
                     <div className="space-y-3">
                       {profileInvoices.length === 0 ? (
-                        <p className="text-sm text-ink-muted">No monthly invoices generated yet.</p>
+                        <div className="rounded-2xl border border-ivory-200 bg-white p-6 text-center text-sm text-ink-muted">
+                          No monthly invoices generated yet.
+                        </div>
                       ) : (
                         profileInvoices.map((inv) => {
                           const invWithCust: MonthlyInvoice = { ...inv, customers: profileCustomer };
                           return (
-                            <div key={inv.id} className="rounded-xl border border-ivory-200 p-3 text-xs">
+                            <div key={inv.id} className="rounded-2xl border border-ivory-200 bg-white p-4 text-xs shadow-card">
                               <div className="flex items-center justify-between">
                                 <div>
-                                  <div className="font-semibold text-forest">{inv.invoice_number}</div>
-                                  <div className="text-ink-muted">
+                                  <div className="text-sm font-bold text-forest">{inv.invoice_number}</div>
+                                  <div className="mt-0.5 text-ink-muted">
                                     {inv.period_start} to {inv.period_end}
                                   </div>
                                 </div>
                                 <div className="text-right">
-                                  <div className="font-semibold">{formatCurrency(inv.current_charges)}</div>
+                                  <div className="text-sm font-bold">{formatCurrency(inv.current_charges)}</div>
                                   <div
                                     className={
                                       Number(inv.remaining_balance) < 0
                                         ? 'font-semibold text-status-success'
-                                        : 'text-terracotta'
+                                        : 'font-semibold text-terracotta'
                                     }
                                   >
                                     {Number(inv.remaining_balance) < 0
@@ -905,32 +950,37 @@ export function CustomersPage() {
                                   </div>
                                 </div>
                               </div>
-                              <div className="mt-2.5 grid grid-cols-4 gap-1.5 border-t border-ivory-100 pt-2.5">
+                              <div className="mt-3 grid grid-cols-4 gap-1.5 border-t border-ivory-100 pt-3">
                                 <button
                                   type="button"
                                   onClick={() => openPaymentModal(invWithCust)}
-                                  className="inline-flex items-center justify-center gap-1 rounded-lg bg-forest py-1.5 text-[11px] font-semibold text-white hover:bg-forest-700"
+                                  className="inline-flex items-center justify-center gap-1 rounded-xl bg-forest py-2 text-[11px] font-semibold text-white hover:bg-forest-700"
                                 >
                                   <CreditCard className="h-3 w-3" /> Pay / Edit
                                 </button>
                                 <button
                                   type="button"
                                   onClick={() => setPreviewInvoice(invWithCust)}
-                                  className="inline-flex items-center justify-center gap-1 rounded-lg bg-forest-50 py-1.5 text-[11px] font-semibold text-forest"
+                                  className="inline-flex items-center justify-center gap-1 rounded-xl bg-forest-50 py-2 text-[11px] font-semibold text-forest"
                                 >
                                   <Eye className="h-3 w-3" /> View
                                 </button>
                                 <button
                                   type="button"
-                                  onClick={() => void generateInvoicePDF(invWithCust, settings)}
-                                  className="inline-flex items-center justify-center gap-1 rounded-lg bg-gold-50 py-1.5 text-[11px] font-semibold text-gold-600"
+                                  onClick={() =>
+                                    void generateInvoicePDF(invWithCust, settings, {
+                                      dailyEntries: profileEntries,
+                                      payments: profilePayments,
+                                    })
+                                  }
+                                  className="inline-flex items-center justify-center gap-1 rounded-xl bg-gold-50 py-2 text-[11px] font-semibold text-gold-600"
                                 >
                                   <Download className="h-3 w-3" /> PDF
                                 </button>
                                 <button
                                   type="button"
                                   onClick={() => void handleWhatsAppShare(invWithCust)}
-                                  className="inline-flex items-center justify-center gap-1 rounded-lg bg-forest-50 py-1.5 text-[11px] font-semibold text-status-success"
+                                  className="inline-flex items-center justify-center gap-1 rounded-xl bg-forest-50 py-2 text-[11px] font-semibold text-status-success"
                                 >
                                   <Share2 className="h-3 w-3" /> Share
                                 </button>
@@ -943,25 +993,27 @@ export function CustomersPage() {
                   )}
 
                   {profileTab === 'payments' && (
-                    <div className="space-y-2">
+                    <div className="space-y-2.5">
                       {activeProfilePayments.length === 0 ? (
-                        <p className="text-sm text-ink-muted">No payments recorded yet.</p>
+                        <div className="rounded-2xl border border-ivory-200 bg-white p-6 text-center text-sm text-ink-muted">
+                          No payments recorded yet.
+                        </div>
                       ) : (
                         activeProfilePayments.map((p) => {
                           const pWithCust: Payment = { ...p, customers: profileCustomer };
                           return (
                             <div
                               key={p.id}
-                              className="flex items-center justify-between gap-2 rounded-xl border border-ivory-200 p-3 text-xs"
+                              className="flex items-center justify-between gap-2 rounded-2xl border border-ivory-200 bg-white p-3.5 text-xs shadow-card"
                             >
                               <div className="min-w-0">
-                                <div className="font-semibold">{p.receipt_number}</div>
-                                <div className="text-ink-muted">
+                                <div className="font-bold text-ink">{p.receipt_number}</div>
+                                <div className="mt-0.5 text-ink-muted">
                                   {p.payment_date} • {p.payment_method.replace('_', ' ').toUpperCase()}
                                 </div>
                               </div>
                               <div className="flex shrink-0 items-center gap-1.5">
-                                <span className="mr-1 font-bold text-status-success">
+                                <span className="mr-1 text-sm font-bold text-status-success">
                                   {formatCurrency(p.amount)}
                                 </span>
                                 <button
@@ -975,7 +1027,7 @@ export function CustomersPage() {
                                 <button
                                   type="button"
                                   onClick={() => startEditPayment(pWithCust)}
-                                  className="inline-flex items-center gap-1 rounded-lg bg-gold-50 px-2 py-1 text-[11px] font-semibold text-gold-600"
+                                  className="inline-flex items-center gap-1 rounded-lg bg-gold-50 px-2.5 py-1.5 text-[11px] font-semibold text-gold-600"
                                 >
                                   <Edit2 className="h-3 w-3" /> Edit
                                 </button>
@@ -1213,7 +1265,12 @@ export function CustomersPage() {
                   <Printer className="h-3.5 w-3.5" /> Print
                 </button>
                 <button
-                  onClick={() => void generateInvoicePDF(previewInvoice, settings)}
+                  onClick={() =>
+                    void generateInvoicePDF(previewInvoice, settings, {
+                      dailyEntries: profileEntries,
+                      payments: profilePayments,
+                    })
+                  }
                   className="inline-flex items-center gap-1 rounded-xl bg-forest px-3 py-1.5 text-xs font-semibold text-white"
                 >
                   <Download className="h-3.5 w-3.5" /> PDF

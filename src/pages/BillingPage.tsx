@@ -28,7 +28,7 @@ import {
   updateCustomerPayment,
 } from '@/services/api';
 import { formatCurrency, validatePaymentAmount } from '@/lib/calculations';
-import { generateInvoicePDF, generatePaymentReceiptPDF } from '@/lib/exportUtils';
+import { generateInvoicePDF, generatePaymentReceiptPDF, shareInvoicePDF } from '@/lib/exportUtils';
 import type { Customer, MonthlyInvoice, Payment, PaymentMethod } from '@/types/database';
 import { ConfirmDialog } from '@/components/ui/ConfirmDialog';
 
@@ -224,32 +224,17 @@ export function BillingPage() {
   };
 
   const handleWhatsAppShare = async (inv: MonthlyInvoice) => {
-    const monthLabel = format(new Date(inv.billing_year, inv.billing_month - 1, 1), 'MMMM yyyy');
-    const message =
-      `*Maha Amritham — Monthly Meal Bill*\n` +
-      `Invoice: ${inv.invoice_number}\n` +
-      `Customer: ${inv.customers?.full_name}\n` +
-      `Period: ${monthLabel}\n` +
-      `Breakfast: ${formatCurrency(inv.breakfast_total)}\n` +
-      `Lunch: ${formatCurrency(inv.lunch_total)}\n` +
-      `Dinner: ${formatCurrency(inv.dinner_total)}\n` +
-      `Current Charges: ${formatCurrency(inv.current_charges)}\n` +
-      `Previous Balance: ${formatCurrency(inv.previous_balance)}\n` +
-      `Payments Received: ${formatCurrency(inv.payments_allocated)}\n` +
-      `*Remaining Balance Due: ${formatCurrency(inv.remaining_balance)}*\n\n` +
-      `Thank you! — Nutritious Veg Meals for Our Elders`;
-
-    if (navigator.share) {
-      try {
-        await navigator.share({ title: `Invoice ${inv.invoice_number}`, text: message });
-        return;
-      } catch {
-        // fallback to WhatsApp URL
+    try {
+      const custPayments = payments.filter((p) => p.customer_id === inv.customer_id);
+      const outcome = await shareInvoicePDF(inv, settings, { payments: custPayments });
+      if (outcome === 'whatsapp_fallback') {
+        toast.info('PDF downloaded! Attach it in the opened WhatsApp chat.');
+      }
+    } catch (err) {
+      if ((err as Error)?.name !== 'AbortError') {
+        toast.error(err instanceof Error ? err.message : 'Failed to share invoice PDF');
       }
     }
-    const phone = (inv.customers?.phone || '').replace(/\D/g, '');
-    const waUrl = `https://wa.me/${phone}?text=${encodeURIComponent(message)}`;
-    window.open(waUrl, '_blank', 'noopener,noreferrer');
   };
 
   const filtered = useMemo(() => {

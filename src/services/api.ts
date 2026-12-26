@@ -272,6 +272,26 @@ export async function saveFoodItem(
   }
 }
 
+export async function deleteFoodItem(foodItemId: string): Promise<void> {
+  const sb = requireSupabase();
+  const { error: rpcErr } = await sb.rpc('delete_food_item_safe', {
+    p_food_item_id: foodItemId,
+  });
+
+  if (rpcErr) {
+    await sb.from('food_price_history').delete().eq('food_item_id', foodItemId);
+    const { error: delErr } = await sb.from('food_items').delete().eq('id', foodItemId);
+    if (delErr) {
+      if (delErr.message?.toLowerCase().includes('foreign key') || delErr.code === '23503') {
+        throw new Error(
+          'This dish is used in past meal entries. Run migration 010_delete_food_item_cascade.sql in Supabase to allow deleting used dishes while keeping meal history.'
+        );
+      }
+      throw delErr;
+    }
+  }
+}
+
 export async function fetchDailyMenuOverridesByDate(entryDate: string): Promise<DailyMenuOverride[]> {
   try {
     const sb = requireSupabase();

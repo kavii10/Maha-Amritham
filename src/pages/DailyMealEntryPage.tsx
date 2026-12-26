@@ -102,6 +102,7 @@ export function DailyMealEntryPage() {
 
   // Adjust Today's Dishes Modal
   const [adjustModalOpen, setAdjustModalOpen] = useState(false);
+  const [adjustTimingFilter, setAdjustTimingFilter] = useState<'all' | MealTiming>('all');
   const [overrideFoodIds, setOverrideFoodIds] = useState<string[]>([]);
   const [savingOverride, setSavingOverride] = useState(false);
 
@@ -358,6 +359,7 @@ export function DailyMealEntryPage() {
 
   const openAdjustDishesModal = () => {
     setOverrideFoodIds(scheduledFoods.map((f) => f.id));
+    setAdjustTimingFilter('all');
     setAdjustModalOpen(true);
   };
 
@@ -1027,40 +1029,80 @@ export function DailyMealEntryPage() {
               </button>
             </div>
 
-            <div className="mt-4 space-y-2">
-              {timingFoods.length === 0 ? (
+            <div className="mt-4 space-y-4">
+              {/* Top Headers: All / Breakfast / Lunch / Dinner */}
+              <div className="grid grid-cols-4 gap-1.5 rounded-xl bg-ivory-50 p-1">
+                {(['all', 'breakfast', 'lunch', 'dinner'] as const).map((tab) => (
+                  <button
+                    key={tab}
+                    type="button"
+                    onClick={() => setAdjustTimingFilter(tab)}
+                    className={`rounded-lg py-1.5 text-xs font-semibold capitalize transition-colors ${
+                      adjustTimingFilter === tab
+                        ? 'bg-forest text-white shadow-sm'
+                        : 'text-ink-muted hover:text-forest'
+                    }`}
+                  >
+                    {tab === 'all' ? 'All Meals' : tab}
+                  </button>
+                ))}
+              </div>
+
+              {foodItems.filter((f) => f.is_available).length === 0 ? (
                 <p className="text-sm text-ink-muted">
-                  No available dishes configured for {mealTiming}. Add dishes in Food Menu & Pricing.
+                  No available dishes configured. Add dishes in Food Menu &amp; Pricing.
                 </p>
               ) : (
-                timingFoods.map((food) => {
-                  const checked = overrideFoodIds.includes(food.id);
-                  return (
-                    <label
-                      key={food.id}
-                      className={`flex cursor-pointer items-center justify-between rounded-xl border p-3 ${
-                        checked
-                          ? 'border-forest/40 bg-forest-50'
-                          : 'border-ivory-200 bg-ivory-50'
-                      }`}
-                    >
-                      <div className="flex items-center gap-3">
-                        <input
-                          type="checkbox"
-                          checked={checked}
-                          onChange={() => toggleOverrideFood(food.id)}
-                          className="h-4 w-4 accent-forest"
-                        />
-                        <div>
-                          <div className="text-sm font-semibold text-ink">{food.name}</div>
-                          <div className="text-xs text-ink-muted">
-                            {formatCurrency(food.price)} / {food.unit}
+                <div className="space-y-4">
+                  {(['breakfast', 'lunch', 'dinner'] as MealTiming[])
+                    .filter((t) => adjustTimingFilter === 'all' || adjustTimingFilter === t)
+                    .map((timingSection) => {
+                      const sectionFoods = foodItems.filter(
+                        (f) => f.is_available && (f.meal_timings || []).includes(timingSection)
+                      );
+                      if (sectionFoods.length === 0) return null;
+                      return (
+                        <div key={timingSection} className="space-y-2">
+                          <div className="flex items-center justify-between border-b border-ivory-200 pb-1">
+                            <h3 className="text-xs font-bold uppercase tracking-wider text-forest">
+                              {timingSection}
+                            </h3>
+                            <span className="text-[11px] text-ink-muted">
+                              {sectionFoods.filter((f) => overrideFoodIds.includes(f.id)).length} / {sectionFoods.length} selected
+                            </span>
                           </div>
+                          {sectionFoods.map((food) => {
+                            const checked = overrideFoodIds.includes(food.id);
+                            return (
+                              <label
+                                key={`${timingSection}-${food.id}`}
+                                className={`flex cursor-pointer items-center justify-between rounded-xl border p-3 ${
+                                  checked
+                                    ? 'border-forest/40 bg-forest-50'
+                                    : 'border-ivory-200 bg-ivory-50'
+                                }`}
+                              >
+                                <div className="flex items-center gap-3">
+                                  <input
+                                    type="checkbox"
+                                    checked={checked}
+                                    onChange={() => toggleOverrideFood(food.id)}
+                                    className="h-4 w-4 accent-forest"
+                                  />
+                                  <div>
+                                    <div className="text-sm font-semibold text-ink">{food.name}</div>
+                                    <div className="text-xs text-ink-muted">
+                                      {formatCurrency(food.price)} / {food.unit}
+                                    </div>
+                                  </div>
+                                </div>
+                              </label>
+                            );
+                          })}
                         </div>
-                      </div>
-                    </label>
-                  );
-                })
+                      );
+                    })}
+                </div>
               )}
             </div>
 

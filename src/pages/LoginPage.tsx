@@ -1,7 +1,8 @@
 import React, { useState } from 'react';
 import { Navigate, useNavigate } from 'react-router-dom';
 import { toast } from 'sonner';
-import { Lock, Mail, User, ArrowRight, Sun, Moon } from 'lucide-react';
+import { Capacitor } from '@capacitor/core';
+import { Lock, Mail, User, ArrowRight, Sun, Moon, Smartphone, Download } from 'lucide-react';
 import { BrandLogo } from '@/components/BrandLogo';
 import { useAuth } from '@/contexts/AuthContext';
 import { useTheme } from '@/contexts/ThemeContext';
@@ -168,6 +169,24 @@ export function LoginPage() {
               </>
             )}
           </div>
+
+          {!Capacitor.isNativePlatform() && (
+            <div className="mt-4 rounded-xl border border-forest-100 bg-forest-50 p-3">
+              <div className="flex items-center justify-between gap-3">
+                <div className="flex items-center gap-2 text-xs text-forest">
+                  <Smartphone className="h-4 w-4 shrink-0" />
+                  <span className="font-medium">Install Android App on Mobile</span>
+                </div>
+                <a
+                  href="/maha-amritham.apk"
+                  download="Maha-Amritham.apk"
+                  className="inline-flex shrink-0 items-center gap-1 rounded-lg bg-forest px-2.5 py-1.5 text-[11px] font-semibold text-white hover:bg-forest-700"
+                >
+                  <Download className="h-3 w-3" /> APK
+                </a>
+              </div>
+            </div>
+          )}
         </div>
       </div>
     </div>
