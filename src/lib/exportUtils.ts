@@ -5,27 +5,47 @@ import { format, parseISO } from 'date-fns';
 import { Capacitor } from '@capacitor/core';
 import { Directory, Filesystem } from '@capacitor/filesystem';
 import { Share } from '@capacitor/share';
+import { toast } from 'sonner';
 import type { MonthlyInvoice, Payment, BusinessSettings, DailyEntry } from '@/types/database';
 import { fetchCustomerHistory } from '@/services/api';
 import { formatCurrency } from './calculations';
 
-async function saveOrShareFileOnAndroid(
+async function saveFileOnAndroid(
   fileNameWithExt: string,
   base64Data: string,
-  shareTitle: string
+  label: string
 ) {
-  const result = await Filesystem.writeFile({
-    path: fileNameWithExt,
-    data: base64Data,
-    directory: Directory.Cache,
-  });
+  const relativePath = `MahaAmritham/${fileNameWithExt}`;
+  try {
+    await Filesystem.writeFile({
+      path: relativePath,
+      data: base64Data,
+      directory: Directory.Documents,
+      recursive: true,
+    });
+    toast.success(`${label} saved to Documents/${relativePath}`);
+    return;
+  } catch {
+    // Fallback for older Android versions without public Documents write access
+  }
 
-  await Share.share({
-    title: shareTitle,
-    text: `${shareTitle} — Maha Amritham`,
-    url: result.uri,
-    dialogTitle: `Share or Save ${fileNameWithExt}`,
-  });
+  try {
+    await Filesystem.writeFile({
+      path: relativePath,
+      data: base64Data,
+      directory: Directory.External,
+      recursive: true,
+    });
+    toast.success(`${label} saved to app folder (${relativePath})`);
+  } catch {
+    await Filesystem.writeFile({
+      path: fileNameWithExt,
+      data: base64Data,
+      directory: Directory.Data,
+      recursive: true,
+    });
+    toast.success(`${label} saved (${fileNameWithExt})`);
+  }
 }
 
 function utf8ToBase64(str: string): string {
@@ -55,7 +75,7 @@ export async function exportToCSV(filename: string, rows: Record<string, unknown
   const csvText = csvLines.join('\n');
 
   if (Capacitor.isNativePlatform()) {
-    await saveOrShareFileOnAndroid(`${filename}.csv`, utf8ToBase64(csvText), filename);
+    await saveFileOnAndroid(`${filename}.csv`, utf8ToBase64(csvText), filename);
     return;
   }
 
@@ -79,7 +99,7 @@ export async function exportToExcel(
 
   if (Capacitor.isNativePlatform()) {
     const base64 = XLSX.write(workbook, { bookType: 'xlsx', type: 'base64' }) as string;
-    await saveOrShareFileOnAndroid(`${filename}.xlsx`, base64, sheetName);
+    await saveFileOnAndroid(`${filename}.xlsx`, base64, sheetName);
     return;
   }
 
@@ -90,7 +110,7 @@ async function finalizePDF(doc: jsPDF, filename: string, title: string) {
   if (Capacitor.isNativePlatform()) {
     const dataUri = doc.output('datauristring');
     const base64 = dataUri.split(',')[1] || '';
-    await saveOrShareFileOnAndroid(`${filename}.pdf`, base64, title);
+    await saveFileOnAndroid(`${filename}.pdf`, base64, title);
     return;
   }
   doc.save(`${filename}.pdf`);
@@ -161,6 +181,12 @@ async function resolveInvoiceHistory(
     }
   }
 
+  const mealOrder: Record<string, number> = {
+    breakfast: 0,
+    lunch: 1,
+    dinner: 2,
+  };
+
   const periodEntries = (entries || [])
     .filter(
       (e) =>
@@ -169,7 +195,11 @@ async function resolveInvoiceHistory(
         e.entry_date <= invoice.period_end &&
         Number(e.total_amount) > 0
     )
-    .sort((a, b) => a.entry_date.localeCompare(b.entry_date));
+    .sort((a, b) => {
+      const dateDiff = a.entry_date.localeCompare(b.entry_date);
+      if (dateDiff !== 0) return dateDiff;
+      return (mealOrder[a.meal_timing] ?? 99) - (mealOrder[b.meal_timing] ?? 99);
+    });
 
   const periodPayments = (payments || [])
     .filter(
@@ -397,23 +427,47 @@ async function buildInvoicePDFDoc(
   });
   doc.setFont('helvetica', 'normal');
 
-  // 1. Itemized Monthly Summary
+  // 1. Itemized Monthly Summary (Deduplicated across meals, alphabetical)
   drawSectionTitle(doc, 'Itemized Meal Summary', 92);
 
-  const itemRows = (invoice.invoice_items || []).map((item) => [
-    item.food_name,
-    item.meal_timing.toUpperCase(),
-    String(item.quantity),
-    pdfCurrency(item.unit_price),
-    pdfCurrency(item.amount),
-  ]);
+  const groupedItems = new Map<
+    string,
+    { food_name: string; quantity: number; unit_price: number; amount: number }
+  >();
+  for (const item of invoice.invoice_items || []) {
+    const key = `${item.food_item_id || item.food_name.trim().toLowerCase()}__${Number(item.unit_price).toFixed(2)}`;
+    const existing = groupedItems.get(key);
+    if (existing) {
+      existing.quantity += Number(item.quantity);
+      existing.amount += Number(item.amount);
+    } else {
+      groupedItems.set(key, {
+        food_name: item.food_name,
+        quantity: Number(item.quantity),
+        unit_price: Number(item.unit_price),
+        amount: Number(item.amount),
+      });
+    }
+  }
+
+  const formatQty = (qty: number) =>
+    Number.isInteger(qty) ? String(qty) : qty.toFixed(2).replace(/\.?0+$/, '');
+
+  const itemRows = Array.from(groupedItems.values())
+    .sort((a, b) => a.food_name.localeCompare(b.food_name, undefined, { sensitivity: 'base' }))
+    .map((item) => [
+      item.food_name,
+      formatQty(item.quantity),
+      pdfCurrency(item.unit_price),
+      pdfCurrency(item.amount),
+    ]);
 
   autoTable(doc, {
     startY: 95,
-    head: [['Food Item', 'Meal', 'Qty', 'Unit Price', 'Amount']],
+    head: [['Food Item', 'Qty', 'Unit Price', 'Amount']],
     body: itemRows.length
       ? itemRows
-      : [['Monthly Meal Charges', '-', '-', '-', pdfCurrency(invoice.current_charges)]],
+      : [['Monthly Meal Charges', '-', '-', pdfCurrency(invoice.current_charges)]],
     headStyles: {
       fillColor: [23, 77, 56],
       textColor: [255, 255, 255],
@@ -430,10 +484,9 @@ async function buildInvoicePDFDoc(
       textColor: [41, 45, 41],
     },
     columnStyles: {
-      1: { halign: 'center' },
+      1: { halign: 'right' },
       2: { halign: 'right' },
-      3: { halign: 'right' },
-      4: { halign: 'right', fontStyle: 'bold' },
+      3: { halign: 'right', fontStyle: 'bold' },
     },
   });
 
