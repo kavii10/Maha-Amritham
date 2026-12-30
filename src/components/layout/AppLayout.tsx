@@ -8,13 +8,11 @@ import {
   CalendarOff,
   FileText,
   Receipt,
-  BarChart3,
   LineChart as LineChartIcon,
   Settings,
   LogOut,
   Menu,
   X,
-  Bell,
   UserCheck,
   MoreHorizontal,
   Sun,
@@ -35,7 +33,6 @@ const NAV_ITEMS = [
   { to: '/billing', label: 'Monthly Billing', icon: FileText },
   { to: '/expenses', label: 'Expenses & P&L', icon: Receipt },
   { to: '/analytics', label: 'Analytics', icon: LineChartIcon },
-  { to: '/reports', label: 'Reports', icon: BarChart3 },
   { to: '/settings', label: 'Settings', icon: Settings },
 ];
 
@@ -51,7 +48,7 @@ export function AppLayout() {
   const { theme, toggleTheme } = useTheme();
   const navigate = useNavigate();
   const [mobileOpen, setMobileOpen] = useState(false);
-  const [notifOpen, setNotifOpen] = useState(false);
+  const [desktopSidebarOpen, setDesktopSidebarOpen] = useState(true);
 
   const handleLogout = async () => {
     await signOut();
@@ -64,7 +61,11 @@ export function AppLayout() {
   return (
     <div className="flex min-h-[100dvh] w-full overflow-x-clip bg-ivory text-ink">
       {/* Desktop Sidebar */}
-      <aside className="no-print hidden w-64 shrink-0 flex-col border-r border-forest-800/20 bg-forest/95 text-white backdrop-blur-xl dark:border-white/10 dark:bg-[#0B0B0F]/85 lg:sticky lg:top-0 lg:flex lg:h-screen">
+      <aside
+        className={`no-print hidden w-64 shrink-0 flex-col border-r border-forest-800/20 bg-forest/95 text-white backdrop-blur-xl dark:border-white/10 dark:bg-[#0B0B0F]/85 lg:sticky lg:top-0 lg:h-screen ${
+          desktopSidebarOpen ? 'lg:flex' : 'lg:hidden'
+        }`}
+      >
         <div className="border-b border-white/10 px-5 py-5">
           <BrandLogo logoUrl={settings?.logo_url} darkBg />
         </div>
@@ -170,6 +171,15 @@ export function AppLayout() {
             >
               <Menu className="h-5 w-5" />
             </button>
+            <button
+              type="button"
+              onClick={() => setDesktopSidebarOpen((prev) => !prev)}
+              className="hidden rounded-xl border border-ivory-200 p-2 text-forest hover:bg-ivory lg:inline-flex"
+              aria-label={desktopSidebarOpen ? 'Close side menu' : 'Open side menu'}
+              title={desktopSidebarOpen ? 'Close side menu' : 'Open side menu'}
+            >
+              <Menu className="h-5 w-5" />
+            </button>
             <div className="flex min-w-0 items-center gap-2 lg:hidden">
               <BrandLogo logoUrl={settings?.logo_url} compact />
               <div className="min-w-0">
@@ -199,44 +209,6 @@ export function AppLayout() {
                 <Moon className="h-[18px] w-[18px]" />
               )}
             </button>
-
-            <div className="relative">
-              <button
-                onClick={() => setNotifOpen((prev) => !prev)}
-                className="relative rounded-xl border border-ivory-200 bg-ivory-50 p-2 text-forest hover:bg-ivory"
-                aria-label="Notifications"
-              >
-                <Bell className="h-[18px] w-[18px]" />
-                {(!isConfigured || profileMissing) && (
-                  <span className="absolute right-1.5 top-1.5 h-2 w-2 rounded-full bg-status-error" />
-                )}
-              </button>
-              {notifOpen && (
-                <>
-                  <div className="fixed inset-0 z-40" onClick={() => setNotifOpen(false)} />
-                  <div className="absolute right-0 z-50 mt-2 w-72 max-w-[calc(100vw-2rem)] rounded-2xl border border-ivory-200 bg-white p-4 shadow-elevated">
-                    <div className="text-xs font-semibold uppercase tracking-wider text-ink-muted">
-                      System Notifications
-                    </div>
-                    <div className="mt-2 space-y-2 text-xs text-ink">
-                      {!isConfigured ? (
-                        <div className="rounded-xl bg-gold-50 p-2.5 text-terracotta">
-                          Supabase environment variables are not configured yet.
-                        </div>
-                      ) : profileMissing ? (
-                        <div className="rounded-xl bg-terracotta-50 p-2.5 text-status-error">
-                          User profile not found in database. Run migration 005_fix_rls_grants_and_bootstrap.sql in Supabase.
-                        </div>
-                      ) : (
-                        <div className="rounded-xl bg-ivory p-2.5">
-                          All daily meal sessions & holiday rules are active.
-                        </div>
-                      )}
-                    </div>
-                  </div>
-                </>
-              )}
-            </div>
 
             <div className="hidden items-center gap-2 rounded-xl border border-ivory-200 bg-ivory-50 px-3 py-1.5 sm:flex">
               <UserCheck className="h-4 w-4 text-forest" />

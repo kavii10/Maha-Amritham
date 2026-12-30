@@ -48,46 +48,6 @@ async function saveFileOnAndroid(
   }
 }
 
-function utf8ToBase64(str: string): string {
-  const bytes = new TextEncoder().encode(str);
-  let binary = '';
-  for (let i = 0; i < bytes.length; i++) {
-    binary += String.fromCharCode(bytes[i]);
-  }
-  return btoa(binary);
-}
-
-export async function exportToCSV(filename: string, rows: Record<string, unknown>[]) {
-  if (!rows.length) return;
-  const headers = Object.keys(rows[0]);
-  const csvLines = [
-    headers.join(','),
-    ...rows.map((row) =>
-      headers
-        .map((h) => {
-          const val = row[h] ?? '';
-          const str = String(val).replace(/"/g, '""');
-          return `"${str}"`;
-        })
-        .join(',')
-    ),
-  ];
-  const csvText = csvLines.join('\n');
-
-  if (Capacitor.isNativePlatform()) {
-    await saveFileOnAndroid(`${filename}.csv`, utf8ToBase64(csvText), filename);
-    return;
-  }
-
-  const blob = new Blob([csvText], { type: 'text/csv;charset=utf-8;' });
-  const url = URL.createObjectURL(blob);
-  const a = document.createElement('a');
-  a.href = url;
-  a.download = `${filename}.csv`;
-  a.click();
-  URL.revokeObjectURL(url);
-}
-
 export async function exportToExcel(
   filename: string,
   sheetName: string,
@@ -114,41 +74,6 @@ async function finalizePDF(doc: jsPDF, filename: string, title: string) {
     return;
   }
   doc.save(`${filename}.pdf`);
-}
-
-export async function exportTableToPDF(
-  filename: string,
-  title: string,
-  subtitle: string,
-  columns: string[],
-  rows: (string | number)[][]
-) {
-  const doc = new jsPDF();
-  doc.setFillColor(23, 77, 56);
-  doc.rect(0, 0, 210, 24, 'F');
-  doc.setTextColor(255, 255, 255);
-  doc.setFontSize(16);
-  doc.text('Maha Amritham', 14, 11);
-  doc.setFontSize(9);
-  doc.text('Nutritious Veg Meals for Our Elders', 14, 17);
-
-  doc.setTextColor(41, 45, 41);
-  doc.setFontSize(13);
-  doc.text(title, 14, 34);
-  doc.setFontSize(9);
-  doc.setTextColor(119, 119, 119);
-  doc.text(subtitle, 14, 40);
-
-  autoTable(doc, {
-    startY: 46,
-    head: [columns],
-    body: rows,
-    headStyles: { fillColor: [23, 77, 56], textColor: [255, 255, 255] },
-    alternateRowStyles: { fillColor: [248, 243, 233] },
-    styles: { fontSize: 9, cellPadding: 3 },
-  });
-
-  await finalizePDF(doc, filename, title);
 }
 
 export interface InvoicePDFOptions {

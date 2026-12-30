@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ResponsiveContainer,
   AreaChart,
@@ -16,7 +16,19 @@ import {
   Tooltip,
   Legend,
 } from 'recharts';
-import { format, parseISO, startOfMonth, endOfMonth, startOfWeek, endOfWeek, subDays } from 'date-fns';
+import {
+  addDays,
+  addMonths,
+  addWeeks,
+  endOfMonth,
+  endOfWeek,
+  format,
+  parseISO,
+  startOfMonth,
+  startOfWeek,
+  subDays,
+} from 'date-fns';
+import { ChevronLeft, ChevronRight, RotateCcw } from 'lucide-react';
 import { toast } from 'sonner';
 import { useAuth } from '@/contexts/AuthContext';
 import {
@@ -36,6 +48,9 @@ export function AnalyticsPage() {
   const todayStr = format(new Date(), 'yyyy-MM-dd');
 
   const [preset, setPreset] = useState<DateRangePreset>('month');
+  const [periodOffset, setPeriodOffset] = useState(0);
+  const [dailyOffset, setDailyOffset] = useState(0);
+  const [monthlyOffset, setMonthlyOffset] = useState(0);
   const [customStart, setCustomStart] = useState(format(startOfMonth(new Date()), 'yyyy-MM-dd'));
   const [customEnd, setCustomEnd] = useState(todayStr);
 
@@ -44,28 +59,84 @@ export function AnalyticsPage() {
   const [expenses, setExpenses] = useState<Expense[]>([]);
   const [payments, setPayments] = useState<Payment[]>([]);
 
-  const { rangeStart, rangeEnd } = useMemo(() => {
+  const dragStartX = useRef<number | null>(null);
+
+  const { rangeStart, rangeEnd, periodLabel } = useMemo(() => {
     const now = new Date();
-    if (preset === 'today') return { rangeStart: todayStr, rangeEnd: todayStr };
-    if (preset === 'week')
+    if (preset === 'today') {
+      const target = addDays(now, periodOffset);
+      const d = format(target, 'yyyy-MM-dd');
+      return { rangeStart: d, rangeEnd: d, periodLabel: format(target, 'dd MMM yyyy') };
+    }
+    if (preset === 'week') {
+      const target = addWeeks(now, periodOffset);
+      const start = startOfWeek(target, { weekStartsOn: 1 });
+      const end = endOfWeek(target, { weekStartsOn: 1 });
       return {
-        rangeStart: format(startOfWeek(now, { weekStartsOn: 1 }), 'yyyy-MM-dd'),
-        rangeEnd: format(endOfWeek(now, { weekStartsOn: 1 }), 'yyyy-MM-dd'),
+        rangeStart: format(start, 'yyyy-MM-dd'),
+        rangeEnd: format(end, 'yyyy-MM-dd'),
+        periodLabel: `${format(start, 'dd MMM')} – ${format(end, 'dd MMM yyyy')}`,
       };
-    if (preset === 'month')
+    }
+    if (preset === 'month') {
+      const target = addMonths(now, periodOffset);
+      const start = startOfMonth(target);
+      const end = endOfMonth(target);
       return {
-        rangeStart: format(startOfMonth(now), 'yyyy-MM-dd'),
-        rangeEnd: format(endOfMonth(now), 'yyyy-MM-dd'),
+        rangeStart: format(start, 'yyyy-MM-dd'),
+        rangeEnd: format(end, 'yyyy-MM-dd'),
+        periodLabel: format(target, 'MMMM yyyy'),
       };
-    return { rangeStart: customStart, rangeEnd: customEnd };
-  }, [preset, customStart, customEnd, todayStr]);
+    }
+    return {
+      rangeStart: customStart,
+      rangeEnd: customEnd,
+      periodLabel: `${customStart} to ${customEnd}`,
+    };
+  }, [preset, periodOffset, customStart, customEnd]);
+
+  // Movable 14-day window for Daily Revenue chart (steps by 7 days)
+  const { dailyWindowStart, dailyWindowEnd, dailyWindowLabel } = useMemo(() => {
+    const endDate = addDays(new Date(), dailyOffset * 7);
+    const startDate = subDays(endDate, 13);
+    return {
+      dailyWindowStart: format(startDate, 'yyyy-MM-dd'),
+      dailyWindowEnd: format(endDate, 'yyyy-MM-dd'),
+      dailyWindowLabel: `${format(startDate, 'dd MMM')} – ${format(endDate, 'dd MMM yyyy')}`,
+    };
+  }, [dailyOffset]);
+
+  // Movable 6-month window for Monthly Income/Expenses & Profit charts
+  const { monthlyWindowStart, monthlyWindowEnd, monthlyWindowLabel, monthKeys } = useMemo(() => {
+    const endMonth = startOfMonth(addMonths(new Date(), monthlyOffset));
+    const startMonth = startOfMonth(addMonths(endMonth, -5));
+    const keys: string[] = [];
+    for (let i = 0; i < 6; i++) {
+      keys.push(format(addMonths(startMonth, i), 'yyyy-MM'));
+    }
+    return {
+      monthlyWindowStart: format(startMonth, 'yyyy-MM-dd'),
+      monthlyWindowEnd: format(endOfMonth(endMonth), 'yyyy-MM-dd'),
+      monthlyWindowLabel: `${format(startMonth, 'MMM yyyy')} – ${format(endMonth, 'MMM yyyy')}`,
+      monthKeys: keys,
+    };
+  }, [monthlyOffset]);
+
+  const fetchStart = useMemo(
+    () => [rangeStart, dailyWindowStart, monthlyWindowStart].sort()[0],
+    [rangeStart, dailyWindowStart, monthlyWindowStart]
+  );
+  const fetchEnd = useMemo(
+    () => [rangeEnd, dailyWindowEnd, monthlyWindowEnd].sort().slice(-1)[0],
+    [rangeEnd, dailyWindowEnd, monthlyWindowEnd]
+  );
 
   useEffect(() => {
     if (!isConfigured) return;
     let active = true;
     setLoading(true);
     Promise.all([
-      fetchDailyEntriesRange(rangeStart, rangeEnd),
+      fetchDailyEntriesRange(fetchStart, fetchEnd),
       fetchExpenses(),
       fetchPayments(),
     ])
@@ -85,7 +156,7 @@ export function AnalyticsPage() {
     return () => {
       active = false;
     };
-  }, [isConfigured, rangeStart, rangeEnd]);
+  }, [isConfigured, fetchStart, fetchEnd]);
 
   const rangeEntries = useMemo(
     () => entries.filter((e) => e.entry_date >= rangeStart && e.entry_date <= rangeEnd),
@@ -133,11 +204,12 @@ export function AnalyticsPage() {
     [rangeRevenue, rangeCollected, rangeExpenses]
   );
 
-  // Chart 1: Daily Revenue (Last 14 Days)
+  // Chart 1: Daily Revenue (Movable 14-Day Window)
   const dailyRevenueData = useMemo(() => {
     const map = new Map<string, number>();
-    for (let i = 13; i >= 0; i--) {
-      const d = format(subDays(new Date(), i), 'yyyy-MM-dd');
+    const start = parseISO(dailyWindowStart);
+    for (let i = 0; i < 14; i++) {
+      const d = format(addDays(start, i), 'yyyy-MM-dd');
       map.set(d, 0);
     }
     for (const e of entries) {
@@ -149,39 +221,39 @@ export function AnalyticsPage() {
       date: format(parseISO(date), 'dd MMM'),
       revenue,
     }));
-  }, [entries]);
+  }, [entries, dailyWindowStart]);
 
-  // Chart 2 & 3: Monthly Income vs Expenses & Profit Trend
+  // Chart 2 & 3: Monthly Income vs Expenses & Profit Trend (Movable 6-Month Window)
   const monthlyTrendData = useMemo(() => {
     const map = new Map<string, { month: string; income: number; expenses: number; profit: number }>();
-    const addKey = (dateStr: string) => {
-      const key = dateStr.slice(0, 7);
-      if (!map.has(key)) {
-        map.set(key, {
-          month: format(parseISO(`${key}-01`), 'MMM yyyy'),
-          income: 0,
-          expenses: 0,
-          profit: 0,
-        });
-      }
-      return map.get(key)!;
-    };
+    for (const key of monthKeys) {
+      map.set(key, {
+        month: format(parseISO(`${key}-01`), 'MMM yyyy'),
+        income: 0,
+        expenses: 0,
+        profit: 0,
+      });
+    }
     for (const e of entries) {
-      const item = addKey(e.entry_date);
-      item.income = roundMoney(item.income + Number(e.total_amount));
+      const key = e.entry_date.slice(0, 7);
+      const item = map.get(key);
+      if (item) {
+        item.income = roundMoney(item.income + Number(e.total_amount));
+      }
     }
     for (const ex of expenses) {
       if (ex.status !== 'active') continue;
-      const item = addKey(ex.expense_date);
-      item.expenses = roundMoney(item.expenses + Number(ex.amount));
+      const key = ex.expense_date.slice(0, 7);
+      const item = map.get(key);
+      if (item) {
+        item.expenses = roundMoney(item.expenses + Number(ex.amount));
+      }
     }
     for (const val of map.values()) {
       val.profit = roundMoney(val.income - val.expenses);
     }
-    return Array.from(map.entries())
-      .sort((a, b) => a[0].localeCompare(b[0]))
-      .map(([, v]) => v);
-  }, [entries, expenses]);
+    return Array.from(map.values());
+  }, [entries, expenses, monthKeys]);
 
   // Chart 4: Expense Category Breakdown
   const expenseCategoryData = useMemo(() => {
@@ -221,16 +293,52 @@ export function AnalyticsPage() {
           {(['today', 'week', 'month', 'custom'] as DateRangePreset[]).map((p) => (
             <button
               key={p}
-              onClick={() => setPreset(p)}
+              onClick={() => {
+                setPreset(p);
+                setPeriodOffset(0);
+              }}
               className={`rounded-xl px-3.5 py-2 text-xs font-medium capitalize transition-colors ${
                 preset === p
                   ? 'bg-forest text-white shadow-sm'
                   : 'border border-ivory-200 bg-white text-ink hover:bg-ivory-50'
               }`}
             >
-              {p === 'today' ? 'Today' : p === 'week' ? 'This Week' : p === 'month' ? 'This Month' : 'Custom'}
+              {p === 'today' ? 'Today' : p === 'week' ? 'Week' : p === 'month' ? 'Month' : 'Custom'}
             </button>
           ))}
+          {preset !== 'custom' && (
+            <div className="flex items-center gap-1 rounded-xl border border-ivory-200 bg-white px-1.5 py-1">
+              <button
+                type="button"
+                onClick={() => setPeriodOffset((o) => o - 1)}
+                className="rounded-lg p-1 text-forest hover:bg-ivory-50"
+                title="Previous period"
+              >
+                <ChevronLeft className="h-4 w-4" />
+              </button>
+              <span className="min-w-[110px] px-1 text-center text-xs font-semibold text-ink">
+                {periodLabel}
+              </span>
+              <button
+                type="button"
+                onClick={() => setPeriodOffset((o) => o + 1)}
+                className="rounded-lg p-1 text-forest hover:bg-ivory-50"
+                title="Next / Future period"
+              >
+                <ChevronRight className="h-4 w-4" />
+              </button>
+              {periodOffset !== 0 && (
+                <button
+                  type="button"
+                  onClick={() => setPeriodOffset(0)}
+                  className="rounded-lg p-1 text-ink-muted hover:bg-ivory-50 hover:text-forest"
+                  title="Jump to current"
+                >
+                  <RotateCcw className="h-3.5 w-3.5" />
+                </button>
+              )}
+            </div>
+          )}
           {preset === 'custom' && (
             <div className="flex items-center gap-2">
               <input
@@ -276,8 +384,54 @@ export function AnalyticsPage() {
       {/* Charts Grid */}
       <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
         {/* 1. Daily Revenue Chart */}
-        <div className="min-w-0 rounded-2xl border border-ivory-200 bg-white p-4 shadow-card sm:p-5">
-          <h3 className="mb-4 font-serif text-base font-semibold text-forest">Daily Revenue (Last 14 Days)</h3>
+        <div
+          className="min-w-0 select-none rounded-2xl border border-ivory-200 bg-white p-4 shadow-card sm:p-5"
+          onPointerDown={(e) => {
+            dragStartX.current = e.clientX;
+          }}
+          onPointerUp={(e) => {
+            if (dragStartX.current === null) return;
+            const dx = e.clientX - dragStartX.current;
+            dragStartX.current = null;
+            if (Math.abs(dx) > 40) {
+              setDailyOffset((o) => (dx > 0 ? o - 1 : o + 1));
+            }
+          }}
+        >
+          <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <h3 className="font-serif text-base font-semibold text-forest">Daily Revenue (14-Day Window)</h3>
+              <p className="text-[11px] text-ink-muted">{dailyWindowLabel} • Drag or use arrows to move</p>
+            </div>
+            <div className="flex items-center gap-1 rounded-xl border border-ivory-200 bg-ivory-50 p-0.5">
+              <button
+                type="button"
+                onClick={() => setDailyOffset((o) => o - 1)}
+                className="rounded-lg p-1.5 text-forest hover:bg-white"
+                title="Older 7 days"
+              >
+                <ChevronLeft className="h-4 w-4" />
+              </button>
+              {dailyOffset !== 0 && (
+                <button
+                  type="button"
+                  onClick={() => setDailyOffset(0)}
+                  className="rounded-lg px-2 py-1 text-[11px] font-semibold text-forest hover:bg-white"
+                  title="Jump to current"
+                >
+                  Today
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={() => setDailyOffset((o) => o + 1)}
+                className="rounded-lg p-1.5 text-forest hover:bg-white"
+                title="Newer / Future 7 days"
+              >
+                <ChevronRight className="h-4 w-4" />
+              </button>
+            </div>
+          </div>
           <div className="h-56 sm:h-64">
             <ResponsiveContainer width="100%" height="100%">
               <AreaChart data={dailyRevenueData}>
@@ -292,8 +446,54 @@ export function AnalyticsPage() {
         </div>
 
         {/* 2. Monthly Income vs Expenses */}
-        <div className="min-w-0 rounded-2xl border border-ivory-200 bg-white p-4 shadow-card sm:p-5">
-          <h3 className="mb-4 font-serif text-base font-semibold text-forest">Monthly Income vs Expenses</h3>
+        <div
+          className="min-w-0 select-none rounded-2xl border border-ivory-200 bg-white p-4 shadow-card sm:p-5"
+          onPointerDown={(e) => {
+            dragStartX.current = e.clientX;
+          }}
+          onPointerUp={(e) => {
+            if (dragStartX.current === null) return;
+            const dx = e.clientX - dragStartX.current;
+            dragStartX.current = null;
+            if (Math.abs(dx) > 40) {
+              setMonthlyOffset((o) => (dx > 0 ? o - 1 : o + 1));
+            }
+          }}
+        >
+          <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <h3 className="font-serif text-base font-semibold text-forest">Monthly Income vs Expenses</h3>
+              <p className="text-[11px] text-ink-muted">{monthlyWindowLabel} • Drag or use arrows to move</p>
+            </div>
+            <div className="flex items-center gap-1 rounded-xl border border-ivory-200 bg-ivory-50 p-0.5">
+              <button
+                type="button"
+                onClick={() => setMonthlyOffset((o) => o - 1)}
+                className="rounded-lg p-1.5 text-forest hover:bg-white"
+                title="Previous month"
+              >
+                <ChevronLeft className="h-4 w-4" />
+              </button>
+              {monthlyOffset !== 0 && (
+                <button
+                  type="button"
+                  onClick={() => setMonthlyOffset(0)}
+                  className="rounded-lg px-2 py-1 text-[11px] font-semibold text-forest hover:bg-white"
+                  title="Jump to current"
+                >
+                  Current
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={() => setMonthlyOffset((o) => o + 1)}
+                className="rounded-lg p-1.5 text-forest hover:bg-white"
+                title="Next / Future month"
+              >
+                <ChevronRight className="h-4 w-4" />
+              </button>
+            </div>
+          </div>
           <div className="h-56 sm:h-64">
             <ResponsiveContainer width="100%" height="100%">
               <BarChart data={monthlyTrendData}>
@@ -310,8 +510,54 @@ export function AnalyticsPage() {
         </div>
 
         {/* 3. Monthly Profit Trend */}
-        <div className="min-w-0 rounded-2xl border border-ivory-200 bg-white p-4 shadow-card sm:p-5">
-          <h3 className="mb-4 font-serif text-base font-semibold text-forest">Monthly Profit Trend</h3>
+        <div
+          className="min-w-0 select-none rounded-2xl border border-ivory-200 bg-white p-4 shadow-card sm:p-5"
+          onPointerDown={(e) => {
+            dragStartX.current = e.clientX;
+          }}
+          onPointerUp={(e) => {
+            if (dragStartX.current === null) return;
+            const dx = e.clientX - dragStartX.current;
+            dragStartX.current = null;
+            if (Math.abs(dx) > 40) {
+              setMonthlyOffset((o) => (dx > 0 ? o - 1 : o + 1));
+            }
+          }}
+        >
+          <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <h3 className="font-serif text-base font-semibold text-forest">Monthly Profit Trend</h3>
+              <p className="text-[11px] text-ink-muted">{monthlyWindowLabel} • Drag or use arrows to move</p>
+            </div>
+            <div className="flex items-center gap-1 rounded-xl border border-ivory-200 bg-ivory-50 p-0.5">
+              <button
+                type="button"
+                onClick={() => setMonthlyOffset((o) => o - 1)}
+                className="rounded-lg p-1.5 text-forest hover:bg-white"
+                title="Previous month"
+              >
+                <ChevronLeft className="h-4 w-4" />
+              </button>
+              {monthlyOffset !== 0 && (
+                <button
+                  type="button"
+                  onClick={() => setMonthlyOffset(0)}
+                  className="rounded-lg px-2 py-1 text-[11px] font-semibold text-forest hover:bg-white"
+                  title="Jump to current"
+                >
+                  Current
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={() => setMonthlyOffset((o) => o + 1)}
+                className="rounded-lg p-1.5 text-forest hover:bg-white"
+                title="Next / Future month"
+              >
+                <ChevronRight className="h-4 w-4" />
+              </button>
+            </div>
+          </div>
           <div className="h-56 sm:h-64">
             <ResponsiveContainer width="100%" height="100%">
               <LineChart data={monthlyTrendData}>

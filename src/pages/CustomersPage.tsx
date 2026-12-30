@@ -33,7 +33,7 @@ import {
   updateCustomerPayment,
   upsertCustomer,
 } from '@/services/api';
-import { formatCurrency, getLatestInvoicesByCustomer, validatePaymentAmount } from '@/lib/calculations';
+import { formatCurrency, getLatestInvoicesByCustomer, roundMoney, validatePaymentAmount } from '@/lib/calculations';
 import { generateInvoicePDF, generatePaymentReceiptPDF, shareInvoicePDF } from '@/lib/exportUtils';
 import type { Customer, DailyEntry, MealTiming, MonthlyInvoice, Payment, PaymentMethod } from '@/types/database';
 import { ConfirmDialog } from '@/components/ui/ConfirmDialog';
@@ -249,7 +249,9 @@ export function CustomersPage() {
       .filter((p) => p.status === 'completed')
       .reduce((sum, p) => sum + Number(p.amount || 0), 0);
     const latestInv = getLatestInvoicesByCustomer(profileInvoices)[0];
-    const outstanding = latestInv ? Number(latestInv.remaining_balance || 0) : 0;
+    const outstanding = latestInv
+      ? Number(latestInv.remaining_balance || 0)
+      : roundMoney(totalMealAmount - totalPaid);
     const breakfastTotal = activeEntries
       .filter((e) => e.meal_timing === 'breakfast')
       .reduce((sum, e) => sum + Number(e.total_amount || 0), 0);

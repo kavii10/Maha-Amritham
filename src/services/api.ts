@@ -541,6 +541,7 @@ export async function fetchMonthlyInvoices(year?: number, month?: number): Promi
   let query = sb
     .from('monthly_invoices')
     .select('*, customers(*), invoice_items(*)')
+    .neq('status', 'revised')
     .order('generated_at', { ascending: false });
   if (year) query = query.eq('billing_year', year);
   if (month) query = query.eq('billing_month', month);
@@ -807,8 +808,15 @@ export async function generateMonthlyInvoiceForCustomer(params: {
     if (itemsErr) throw itemsErr;
   }
 
+  // Fetch the freshly synced invoice so returned balances/status reflect FIFO reconciliation
+  const { data: syncedInv } = await sb
+    .from('monthly_invoices')
+    .select('*, customers(*)')
+    .eq('id', invoice.id)
+    .single();
+
   return {
-    invoice: { ...invoice, invoice_items: invoiceItems as MonthlyInvoice['invoice_items'] },
+    invoice: { ...(syncedInv || invoice), invoice_items: invoiceItems as MonthlyInvoice['invoice_items'] },
     mode: existingInv ? 'updated' : 'created',
   };
 }

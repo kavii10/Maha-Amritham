@@ -14,7 +14,6 @@ import { DailyMealEntryPage } from '@/pages/DailyMealEntryPage';
 import { HolidaysPage } from '@/pages/HolidaysPage';
 import { BillingPage } from '@/pages/BillingPage';
 import { ExpensesPage } from '@/pages/ExpensesPage';
-import { ReportsPage } from '@/pages/ReportsPage';
 import { SettingsPage } from '@/pages/SettingsPage';
 
 function ProtectedRoute({ children }: { children: React.ReactNode }) {
@@ -60,7 +59,6 @@ const router = createBrowserRouter([
       { path: 'payments', element: <Navigate to="/billing" replace /> },
       { path: 'expenses', element: <ExpensesPage /> },
       { path: 'profit-loss', element: <Navigate to="/expenses" replace /> },
-      { path: 'reports', element: <ReportsPage /> },
       { path: 'settings', element: <SettingsPage /> },
     ],
   },
