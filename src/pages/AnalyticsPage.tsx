@@ -583,12 +583,16 @@ export function AnalyticsPage() {
               ) : (
                 <ResponsiveContainer width="100%" height="100%">
                   <PieChart>
-                    <Pie data={expenseCategoryData} dataKey="value" nameKey="name" innerRadius={40} outerRadius={72}>
+                    <Pie data={expenseCategoryData} dataKey="value" nameKey="name" innerRadius={36} outerRadius={64}>
                       {expenseCategoryData.map((_, idx) => (
                         <Cell key={idx} fill={CHART_COLORS[idx % CHART_COLORS.length]} />
                       ))}
                     </Pie>
-                    <Tooltip formatter={(val: number) => formatCurrency(val)} />
+                    <Tooltip
+                      formatter={(val: number, name: string) => [formatCurrency(val), name]}
+                      contentStyle={{ borderRadius: '12px' }}
+                    />
+                    <Legend wrapperStyle={{ fontSize: '11px' }} />
                   </PieChart>
                 </ResponsiveContainer>
               )}

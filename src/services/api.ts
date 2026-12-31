@@ -473,9 +473,17 @@ export async function createBusinessHoliday(params: {
   return data;
 }
 
-export async function cancelBusinessHoliday(holidayId: string, reason: string): Promise<void> {
+export async function cancelBusinessHoliday(holidayId: string, reason: string): Promise<number> {
   const sb = requireSupabase();
   const { data: userData } = await sb.auth.getUser();
+
+  const { data: holiday, error: fetchErr } = await sb
+    .from('holidays')
+    .select('id, holiday_date, holiday_type')
+    .eq('id', holidayId)
+    .single();
+  if (fetchErr) throw fetchErr;
+
   const { error } = await sb
     .from('holidays')
     .update({
@@ -486,6 +494,78 @@ export async function cancelBusinessHoliday(holidayId: string, reason: string): 
     })
     .eq('id', holidayId);
   if (error) throw error;
+
+  // Check if any other active holiday still covers this date
+  const { data: remainingHolidays } = await sb
+    .from('holidays')
+    .select('holiday_type')
+    .eq('holiday_date', holiday.holiday_date)
+    .eq('status', 'active');
+
+  const blockedTimings = new Set<string>();
+  for (const rem of remainingHolidays ?? []) {
+    if (rem.holiday_type === 'full_day') {
+      blockedTimings.add('breakfast');
+      blockedTimings.add('lunch');
+      blockedTimings.add('dinner');
+    } else {
+      blockedTimings.add(rem.holiday_type);
+    }
+  }
+
+  const candidateTimings: MealTiming[] =
+    holiday.holiday_type === 'full_day'
+      ? ['breakfast', 'lunch', 'dinner']
+      : [holiday.holiday_type as MealTiming];
+
+  const timingsToRestore = candidateTimings.filter((t) => !blockedTimings.has(t));
+  if (timingsToRestore.length === 0) return 0;
+
+  // Restore cancelled daily_entries for unblocked timings by recalculating total_amount from daily_entry_items
+  const [{ data: cancelledEntries, error: entriesErr }, { data: sessions }] = await Promise.all([
+    sb
+      .from('daily_entries')
+      .select('id, meal_timing, daily_entry_items(quantity, line_total)')
+      .eq('entry_date', holiday.holiday_date)
+      .eq('status', 'cancelled')
+      .in('meal_timing', timingsToRestore),
+    sb
+      .from('meal_sessions')
+      .select('meal_timing, status')
+      .eq('entry_date', holiday.holiday_date)
+      .in('meal_timing', timingsToRestore),
+  ]);
+  if (entriesErr) throw entriesErr;
+
+  const sessionStatusMap = new Map<string, string>();
+  for (const s of sessions ?? []) {
+    sessionStatusMap.set(s.meal_timing, s.status);
+  }
+
+  let restoredCount = 0;
+  for (const entry of cancelledEntries ?? []) {
+    const items = (entry.daily_entry_items ?? []) as Array<{ quantity: number; line_total: number }>;
+    const hasPositiveQty = items.some((it) => Number(it.quantity) > 0);
+    if (!hasPositiveQty) continue;
+
+    const restoredTotal = roundMoney(
+      items.reduce((sum, it) => sum + Number(it.line_total || 0), 0)
+    );
+    const restoredStatus =
+      sessionStatusMap.get(entry.meal_timing) === 'closed' ? 'closed' : 'saved';
+
+    const { error: updErr } = await sb
+      .from('daily_entries')
+      .update({
+        status: restoredStatus,
+        total_amount: restoredTotal,
+      })
+      .eq('id', entry.id);
+    if (updErr) throw updErr;
+    restoredCount += 1;
+  }
+
+  return restoredCount;
 }
 
 export async function fetchCustomerHolidays(): Promise<CustomerHoliday[]> {

@@ -571,13 +571,28 @@ async function buildInvoicePDFDoc(
   return doc;
 }
 
+function buildInvoicePdfBaseName(invoice: MonthlyInvoice): string {
+  const rawName = (invoice.customers?.full_name || 'Customer').trim();
+  const safeName =
+    rawName
+      .replace(/[<>:"/\\|?*\x00-\x1F]/g, '')
+      .replace(/\s+/g, '_')
+      .replace(/^_+|_+$/g, '') || 'Customer';
+  const monthLabel = format(
+    new Date(invoice.billing_year, invoice.billing_month - 1, 1),
+    'MMMM_yyyy'
+  );
+  return `${safeName}_${monthLabel}`;
+}
+
 export async function generateInvoicePDF(
   invoice: MonthlyInvoice,
   settings?: BusinessSettings | null,
   options?: InvoicePDFOptions
 ) {
   const doc = await buildInvoicePDFDoc(invoice, settings, options);
-  await finalizePDF(doc, invoice.invoice_number, `Invoice ${invoice.invoice_number}`);
+  const fileBaseName = buildInvoicePdfBaseName(invoice);
+  await finalizePDF(doc, fileBaseName, `Invoice ${invoice.invoice_number}`);
 }
 
 export async function shareInvoicePDF(
@@ -586,6 +601,7 @@ export async function shareInvoicePDF(
   options?: InvoicePDFOptions
 ): Promise<'shared' | 'whatsapp_fallback'> {
   const doc = await buildInvoicePDFDoc(invoice, settings, options);
+  const fileBaseName = buildInvoicePdfBaseName(invoice);
   const monthLabel = format(new Date(invoice.billing_year, invoice.billing_month - 1, 1), 'MMMM yyyy');
   const message =
     `*Maha Amritham — Monthly Meal Statement*\n` +
@@ -601,7 +617,7 @@ export async function shareInvoicePDF(
     const dataUri = doc.output('datauristring');
     const base64 = dataUri.split(',')[1] || '';
     const result = await Filesystem.writeFile({
-      path: `${invoice.invoice_number}.pdf`,
+      path: `${fileBaseName}.pdf`,
       data: base64,
       directory: Directory.Cache,
     });
@@ -609,13 +625,13 @@ export async function shareInvoicePDF(
       title: `Invoice ${invoice.invoice_number}`,
       text: message,
       url: result.uri,
-      dialogTitle: `Share ${invoice.invoice_number}.pdf via WhatsApp`,
+      dialogTitle: `Share ${fileBaseName}.pdf via WhatsApp`,
     });
     return 'shared';
   }
 
   const pdfBlob = doc.output('blob');
-  const pdfFile = new File([pdfBlob], `${invoice.invoice_number}.pdf`, {
+  const pdfFile = new File([pdfBlob], `${fileBaseName}.pdf`, {
     type: 'application/pdf',
   });
 
@@ -641,7 +657,7 @@ export async function shareInvoicePDF(
   }
 
   // Desktop browser fallback: save PDF locally + open WhatsApp chat to customer's number
-  doc.save(`${invoice.invoice_number}.pdf`);
+  doc.save(`${fileBaseName}.pdf`);
   const phone = normalizeWhatsAppPhone(invoice.customers?.phone);
   const waUrl = phone
     ? `https://wa.me/${phone}?text=${encodeURIComponent(message)}`

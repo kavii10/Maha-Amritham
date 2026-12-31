@@ -294,10 +294,20 @@ html.dark .recharts-legend-item-text {
 }
 
 html.dark .recharts-default-tooltip {
-  background-color: rgba(18, 18, 24, 0.92) !important;
-  border-color: rgba(255, 255, 255, 0.12) !important;
+  background-color: rgba(18, 18, 24, 0.94) !important;
+  border-color: rgba(255, 255, 255, 0.16) !important;
   color: #F4F4F6 !important;
   backdrop-filter: blur(12px);
+}
+
+html.dark .recharts-tooltip-label,
+html.dark .recharts-tooltip-item,
+html.dark .recharts-tooltip-item-name,
+html.dark .recharts-tooltip-item-separator,
+html.dark .recharts-tooltip-item-value,
+html.dark .recharts-pie-label-text {
+  color: #F4F4F6 !important;
+  fill: #F4F4F6 !important;
 }
 
 /* Safe areas & Scrollbar */

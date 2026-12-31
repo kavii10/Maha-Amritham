@@ -9,7 +9,7 @@ import {
   subMonths,
 } from 'date-fns';
 import { toast } from 'sonner';
-import { CalendarOff, ChevronLeft, ChevronRight, Plus, XCircle } from 'lucide-react';
+import { CalendarOff, ChevronLeft, ChevronRight, Plus, AlertTriangle, XCircle } from 'lucide-react';
 import { useAuth } from '@/contexts/AuthContext';
 import {
   cancelBusinessHoliday,
@@ -18,9 +18,10 @@ import {
   createCustomerHoliday,
   fetchCustomers,
   fetchCustomerHolidays,
+  fetchDailyEntriesForDate,
   fetchHolidays,
 } from '@/services/api';
-import { checkHolidayConflict } from '@/lib/calculations';
+import { checkHolidayConflict, formatCurrency } from '@/lib/calculations';
 import type { Customer, CustomerHoliday, Holiday, HolidayType, MealTiming } from '@/types/database';
 import { ConfirmDialog } from '@/components/ui/ConfirmDialog';
 
@@ -37,7 +38,11 @@ export function HolidaysPage() {
   const [pendingBusinessHoliday, setPendingBusinessHoliday] = useState<{
     type: HolidayType;
     reason: string;
+    existingEntriesCount: number;
+    existingEntriesTotal: number;
+    existingTimings: string[];
   } | null>(null);
+  const [checkingExistingEntries, setCheckingExistingEntries] = useState(false);
   const [holidayReason, setHolidayReason] = useState('');
 
   // Individual Customer Holiday Form
@@ -87,14 +92,46 @@ export function HolidaysPage() {
 
   const leadingEmptyDays = getDay(startOfMonth(currentMonth));
 
-  const requestBusinessHoliday = (type: HolidayType) => {
+  const requestBusinessHoliday = async (type: HolidayType) => {
     const conflict = checkHolidayConflict(activeHolidays, selectedDate, type);
     if (conflict.hasConflict) {
       toast.error(conflict.message);
       return;
     }
     setHolidayReason('');
-    setPendingBusinessHoliday({ type, reason: '' });
+    setCheckingExistingEntries(true);
+    let existingEntriesCount = 0;
+    let existingEntriesTotal = 0;
+    const timingsSet = new Set<string>();
+    try {
+      const entries = await fetchDailyEntriesForDate(
+        selectedDate,
+        type === 'full_day' ? undefined : type
+      );
+      const activeEntries = entries.filter(
+        (e) => e.status !== 'cancelled' && Number(e.total_amount) > 0
+      );
+      existingEntriesCount = activeEntries.length;
+      existingEntriesTotal = activeEntries.reduce(
+        (sum, e) => sum + Number(e.total_amount || 0),
+        0
+      );
+      for (const e of activeEntries) {
+        timingsSet.add(e.meal_timing.charAt(0).toUpperCase() + e.meal_timing.slice(1));
+      }
+    } catch {
+      // Proceed even if pre-check fails
+    } finally {
+      setCheckingExistingEntries(false);
+    }
+
+    setPendingBusinessHoliday({
+      type,
+      reason: '',
+      existingEntriesCount,
+      existingEntriesTotal,
+      existingTimings: Array.from(timingsSet),
+    });
   };
 
   const confirmBusinessHoliday = async () => {
@@ -144,14 +181,19 @@ export function HolidaysPage() {
     if (!cancelTarget) return;
     try {
       if (cancelTarget.kind === 'business') {
-        await cancelBusinessHoliday(cancelTarget.id, 'Cancelled by owner');
+        const restoredCount = await cancelBusinessHoliday(cancelTarget.id, 'Cancelled by owner');
+        toast.success(
+          restoredCount > 0
+            ? `Holiday cancelled and ${restoredCount} meal ${restoredCount === 1 ? 'entry' : 'entries'} restored.`
+            : 'Holiday cancelled and meal entries re-enabled.'
+        );
       } else {
         await cancelCustomerHoliday(cancelTarget.id, 'Cancelled by owner');
+        toast.success('Customer holiday cancelled.');
       }
-      toast.success('Holiday cancelled with audit log.');
       setCancelTarget(null);
       await loadHolidays();
-    } catch (err) {
+    } catch {
       toast.error('Failed to cancel holiday');
     }
   };
@@ -183,31 +225,31 @@ export function HolidaysPage() {
 
           <div className="grid grid-cols-1 gap-2 sm:flex sm:flex-wrap sm:items-center">
             <button
-              onClick={() => requestBusinessHoliday('full_day')}
-              disabled={!isConfigured}
+              onClick={() => void requestBusinessHoliday('full_day')}
+              disabled={!isConfigured || checkingExistingEntries}
               className="inline-flex items-center justify-center gap-2 rounded-xl bg-gold px-4 py-2.5 text-xs font-bold uppercase tracking-wide text-forest-800 shadow-sm hover:bg-gold-600 hover:text-white disabled:opacity-50"
             >
               <CalendarOff className="h-4 w-4" /> Mark Entire Day as Holiday
             </button>
             <div className="grid grid-cols-3 gap-2 sm:flex sm:gap-2">
               <button
-                onClick={() => requestBusinessHoliday('breakfast')}
-                disabled={!isConfigured}
-                className="rounded-xl border border-orange-200 bg-orange-50 px-2 py-2 text-[11px] font-semibold text-orange-800 hover:bg-orange-100 sm:px-3 sm:text-xs"
+                onClick={() => void requestBusinessHoliday('breakfast')}
+                disabled={!isConfigured || checkingExistingEntries}
+                className="rounded-xl border border-orange-200 bg-orange-50 px-2 py-2 text-[11px] font-semibold text-orange-800 hover:bg-orange-100 sm:px-3 sm:text-xs disabled:opacity-50"
               >
                 Breakfast
               </button>
               <button
-                onClick={() => requestBusinessHoliday('lunch')}
-                disabled={!isConfigured}
-                className="rounded-xl border border-green-200 bg-green-50 px-2 py-2 text-[11px] font-semibold text-green-800 hover:bg-green-100 sm:px-3 sm:text-xs"
+                onClick={() => void requestBusinessHoliday('lunch')}
+                disabled={!isConfigured || checkingExistingEntries}
+                className="rounded-xl border border-green-200 bg-green-50 px-2 py-2 text-[11px] font-semibold text-green-800 hover:bg-green-100 sm:px-3 sm:text-xs disabled:opacity-50"
               >
                 Lunch
               </button>
               <button
-                onClick={() => requestBusinessHoliday('dinner')}
-                disabled={!isConfigured}
-                className="rounded-xl border border-blue-200 bg-blue-50 px-2 py-2 text-[11px] font-semibold text-blue-800 hover:bg-blue-100 sm:px-3 sm:text-xs"
+                onClick={() => void requestBusinessHoliday('dinner')}
+                disabled={!isConfigured || checkingExistingEntries}
+                className="rounded-xl border border-blue-200 bg-blue-50 px-2 py-2 text-[11px] font-semibold text-blue-800 hover:bg-blue-100 sm:px-3 sm:text-xs disabled:opacity-50"
               >
                 Dinner
               </button>
@@ -454,6 +496,24 @@ export function HolidaysPage() {
             <h3 className="font-serif text-lg font-bold text-forest">
               Confirm {pendingBusinessHoliday.type === 'full_day' ? 'Entire Day' : pendingBusinessHoliday.type.toUpperCase()} Holiday
             </h3>
+            {pendingBusinessHoliday.existingEntriesCount > 0 && (
+              <div className="mt-3 flex items-start gap-2.5 rounded-xl border border-status-error/30 bg-terracotta-50 p-3 text-xs text-status-error">
+                <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />
+                <div>
+                  <div className="font-bold">Warning: Meal entries already filled!</div>
+                  <div className="mt-0.5">
+                    You have already entered{' '}
+                    <strong>{pendingBusinessHoliday.existingEntriesCount}</strong> meal{' '}
+                    {pendingBusinessHoliday.existingEntriesCount === 1 ? 'entry' : 'entries'} (
+                    <strong>{formatCurrency(pendingBusinessHoliday.existingEntriesTotal)}</strong>
+                    {pendingBusinessHoliday.existingTimings.length > 0
+                      ? ` in ${pendingBusinessHoliday.existingTimings.join(', ')}`
+                      : ''}
+                    ) for {selectedDate}. Marking this holiday will pause those entries. If you cancel this holiday later, your entered values will be restored.
+                  </div>
+                </div>
+              </div>
+            )}
             <ul className="mt-3 space-y-1.5 rounded-xl bg-gold-50 p-3 text-xs text-ink">
               <li><strong>Date:</strong> {selectedDate}</li>
               <li><strong>Active Customers Affected:</strong> {customers.length}</li>
@@ -485,7 +545,7 @@ export function HolidaysPage() {
                 onClick={confirmBusinessHoliday}
                 className="rounded-xl bg-terracotta px-4 py-2 text-sm font-semibold text-white hover:bg-terracotta-700"
               >
-                Confirm Holiday
+                {pendingBusinessHoliday.existingEntriesCount > 0 ? 'Mark Holiday Anyway' : 'Confirm Holiday'}
               </button>
             </div>
           </div>
@@ -495,7 +555,7 @@ export function HolidaysPage() {
       <ConfirmDialog
         open={Boolean(cancelTarget)}
         title="Cancel Scheduled Holiday?"
-        description="This will mark the holiday as cancelled in the audit log and re-enable meal entries for this date/timing."
+        description="This will cancel the holiday, re-enable meal entries for this date/timing, and restore any previously entered meal values."
         confirmLabel="Cancel Holiday"
         variant="warning"
         onConfirm={confirmCancelHoliday}
